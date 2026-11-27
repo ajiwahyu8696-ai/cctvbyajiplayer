@@ -701,9 +701,25 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+
+  /* Wadah Iframe Pancingan Cookie Latar Belakang */
+  #cookieWarmupPool {
+    position: fixed;
+    width: 2px;
+    height: 2px;
+    bottom: 0;
+    left: 0;
+    opacity: 0.01;
+    pointer-events: none;
+    z-index: -1;
+    overflow: hidden;
+  }
 </style>
 </head>
 <body>
+
+<!-- Wadah Pancingan Cookie Otomatis -->
+<div id="cookieWarmupPool"></div>
 
 <!-- Top Header Bar -->
 <div class="hud-bar" id="hudBar">
@@ -932,6 +948,40 @@
     pause: `<svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>`
   };
 
+  // Daftar domain yang butuh pancingan cookie sesi otomatis
+  const COOKIE_REQUIRED_HOSTS = ['live.banyuwangikab.go.id'];
+  const warmedOrigins = new Set();
+
+  function requiresSessionCookie(url) {
+    try {
+      const host = new URL(url).hostname;
+      return COOKIE_REQUIRED_HOSTS.some(h => host === h || host.endsWith('.' + h));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function warmupCookieForUrl(url) {
+    try {
+      const u = new URL(url);
+      if (!requiresSessionCookie(url)) return false;
+      const origin = u.origin;
+      if (warmedOrigins.has(origin)) return false;
+
+      warmedOrigins.add(origin);
+      const pool = document.getElementById('cookieWarmupPool');
+      if (pool) {
+        const iframe = document.createElement('iframe');
+        iframe.src = origin + '/';
+        iframe.referrerPolicy = 'origin';
+        pool.appendChild(iframe);
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function createEmptyCams() {
     const arr = [
       { name: "BATU 4", url: "https://cctvnusantara.com/api/stream?id=batu-4", audioUrl: "", mode: "auto", targetRes: "source" },
@@ -1034,7 +1084,6 @@
     }
   }
 
-  // Tutup dropdown resolusi bila klik di luar
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.res-dropdown-wrap')) {
       document.querySelectorAll('.res-menu.open').forEach(m => m.classList.remove('open'));
@@ -1102,7 +1151,6 @@
       }
     });
 
-    // Jika tidak ada yang lebih rendah, ambil level terendah yang tersedia
     if (bestIdx === -1) {
       let lowestH = Infinity;
       hls.levels.forEach((lvl, i) => {
@@ -1148,7 +1196,6 @@
     const srcH = video.videoHeight || nativeHeights[idx] || 0;
     const srcW = video.videoWidth || 0;
 
-    // Jika resolusi asli sudah <= target, tidak perlu downscale kanvas
     if (!srcH || !srcW || srcH <= targetH) return;
 
     const ratio = targetH / srcH;
@@ -1165,7 +1212,7 @@
     applyMediaTransform(idx);
 
     let lastDraw = 0;
-    const fpsInterval = 1000 / 24; // Render halus 24fps hemat GPU HP
+    const fpsInterval = 1000 / 24;
 
     const renderLoop = (now) => {
       if (!document.body.contains(canvas)) return;
@@ -1179,7 +1226,6 @@
         try {
           ctx.drawImage(video, 0, 0, targetW, targetH);
         } catch (e) {
-          // Jika stream terkena blokir CORS pada canvas, kembalikan ke elemen video normal
           stopDownscaleRender(idx);
         }
       }
@@ -1543,7 +1589,7 @@
     const isM3u8 = /\.m3u8(\?|$)/i.test(cleanAudioUrl) || !/\.(mp3|aac|ogg|wav|m4a|mp4)(\?|$)/i.test(cleanAudioUrl);
 
     if (isM3u8 && typeof Hls !== 'undefined' && Hls.isSupported()) {
-      const hls = new Hls(getHlsConfig());
+      const hls = new Hls(getHlsConfig(cleanAudioUrl));
       hls.loadSource(cleanAudioUrl);
       hls.attachMedia(audio);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -1685,11 +1731,21 @@
       attachPinchAndPan(box, idx);
       grid.appendChild(box);
 
-      // Jeda antrean bertahap 180ms agar decoder GPU & jaringan HP tidak bertabrakan di awal
+      const url = (cam.url || '').trim();
+      const justWarmed = warmupCookieForUrl(url);
+      const baseDelay = idx * 180;
+      const extraCookieDelay = (requiresSessionCookie(url) && justWarmed) ? 2500 : 0;
+
+      if (extraCookieDelay > 0) {
+        setStatus(box, 'Mengambil sesi cookie otomatis...');
+        const dot = document.getElementById(`dot-${idx}`);
+        if (dot) dot.className = 'dot wait';
+      }
+
       staggerTimers[idx] = setTimeout(() => {
         staggerTimers[idx] = null;
         loadStream(idx, cam);
-      }, idx * 180);
+      }, baseDelay + extraCookieDelay);
     }
   }
 
@@ -1887,7 +1943,6 @@
       if (maximizedIdx !== null && maximizedIdx !== idx && appState.pauseBgOnMax) return;
       if (document.hidden) return;
 
-      // Deteksi & paksa bangun jika layar masih hitam (readyState < 2 atau frame belum digambar)
       if (video.readyState < 2 && video.buffered && video.buffered.length > 0) {
         blackScreenKickCount++;
         const end = video.buffered.end(video.buffered.length - 1);
@@ -1949,16 +2004,19 @@
     }, 1800);
   }
 
-  function getHlsConfig() {
+  function getHlsConfig(streamUrl = '') {
     const mode = appState.smoothMode || 'realtime';
+    const useCreds = requiresSessionCookie(streamUrl);
+    const xhrSetupFn = useCreds ? function(xhr) { xhr.withCredentials = true; } : undefined;
+
     if (mode === 'realtime') {
       return {
         enableWorker: true,
-        lowLatencyMode: false, // Mencegah lompat keyframe pertama (penyebab layar hitam)
+        lowLatencyMode: false,
         backBufferLength: 0,
         maxBufferLength: 5,
         maxMaxBufferLength: 10,
-        liveSyncDurationCount: 2, // Minimal 2 segmen agar I-Frame pertama selalu ter-decode
+        liveSyncDurationCount: 2,
         liveMaxLatencyDurationCount: 3,
         liveDurationInfinity: true,
         startFragPrefetch: true,
@@ -1967,7 +2025,8 @@
         nudgeMaxRetry: 12,
         fragLoadingMaxRetry: 4,
         manifestLoadingMaxRetry: 3,
-        levelLoadingMaxRetry: 3
+        levelLoadingMaxRetry: 3,
+        xhrSetup: xhrSetupFn
       };
     }
     if (mode === 'balanced') {
@@ -1980,7 +2039,8 @@
         liveSyncDurationCount: 2,
         liveMaxLatencyDurationCount: 4,
         highBufferWatchdogPeriod: 2,
-        nudgeMaxRetry: 10
+        nudgeMaxRetry: 10,
+        xhrSetup: xhrSetupFn
       };
     }
     return {
@@ -1992,7 +2052,8 @@
       liveSyncDurationCount: 3,
       liveMaxLatencyDurationCount: 6,
       highBufferWatchdogPeriod: 2,
-      nudgeMaxRetry: 12
+      nudgeMaxRetry: 12,
+      xhrSetup: xhrSetupFn
     };
   }
 
@@ -2008,7 +2069,6 @@
     video.onloadedmetadata = handleMeta;
     video.onresize = handleMeta;
 
-    // Paksa render frame pertama begitu data video masuk agar tidak layar hitam
     video.onloadeddata = () => {
       handleMeta();
       if (video.paused) video.play().catch(() => {});
@@ -2078,6 +2138,8 @@
       dot.className = 'dot';
       return;
     }
+
+    warmupCookieForUrl(url);
 
     if (hasCustomAudio) {
       setupSeparateAudio(idx, audioUrl, box);
@@ -2224,7 +2286,7 @@
     }
 
     if (typeof Hls !== 'undefined' && Hls.isSupported()) {
-      const hls = new Hls(getHlsConfig());
+      const hls = new Hls(getHlsConfig(url));
       hls.loadSource(url);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
