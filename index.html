@@ -1,0 +1,2897 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>CCTV Monitor Multi-Grid Universal Pro (True Real-Time)</title>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+<script src="https://cdn.jsdelivr.net/npm/mpegts.js@latest/dist/mpegts.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dashjs@latest/dist/dash.all.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background-color: #09090b;
+    color: #f4f4f5;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    user-select: none;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Top Header Bar */
+  .hud-bar {
+    flex-shrink: 0;
+    height: 32px;
+    background: #121216;
+    border-bottom: 1px solid #27272a;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #d4d4d8;
+    z-index: 950;
+    gap: 6px;
+  }
+  .hud-left, .hud-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .hud-clock {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: #4ade80;
+    letter-spacing: 0.3px;
+  }
+  .hud-select {
+    background: #1e1e24;
+    color: #93c5fd;
+    border: 1px solid #3f3f46;
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-size: 11px;
+    font-weight: 700;
+    outline: none;
+    cursor: pointer;
+    max-width: 130px;
+  }
+  .hud-select option {
+    background: #18181b;
+    color: #fff;
+  }
+  .hud-btn {
+    background: #1d4ed8;
+    color: #fff;
+    border: none;
+    border-radius: 4px;
+    padding: 3px 7px;
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .hud-btn:active { opacity: 0.85; }
+  .hud-btn-live { background: #15803d; }
+  .hud-btn-fit { background: #3f3f46; }
+  .hud-btn-fit.fill-active { background: #7c3aed; }
+
+  .patrol-badge {
+    display: none;
+    align-items: center;
+    gap: 4px;
+    background: rgba(234, 179, 8, 0.2);
+    color: #facc15;
+    border: 1px solid rgba(250, 204, 21, 0.4);
+    padding: 1px 7px;
+    border-radius: 10px;
+    font-size: 10px;
+    font-weight: 700;
+    max-width: 110px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .patrol-badge.active { display: inline-flex; }
+
+  /* Grid Container */
+  .grid-container {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(2, 1fr);
+    gap: 4px;
+    width: 100%;
+    min-height: 0;
+    padding: 4px;
+  }
+
+  .cam-box {
+    position: relative;
+    background: #000;
+    border: 1px solid #27272a;
+    border-radius: 5px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 70px;
+    touch-action: none;
+  }
+  .cam-box:hover { border-color: #3f3f46; }
+  .cam-box.swap-source {
+    border: 2px dashed #38bdf8;
+    box-shadow: inset 0 0 15px rgba(56, 189, 248, 0.3);
+  }
+
+  .cam-box.maximized {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    z-index: 1500 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background: #000 !important;
+  }
+
+  video, iframe, img.mjpeg-view, canvas.downscale-canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border: none;
+    background: #000;
+    transform-origin: center center;
+    transform: translate3d(0px, 0px, 0px) scale(1);
+    will-change: transform;
+  }
+  .cam-box:not(.maximized) iframe {
+    pointer-events: none;
+  }
+
+  body.fit-cover video,
+  body.fit-cover img.mjpeg-view,
+  body.fit-cover canvas.downscale-canvas,
+  .cam-box.fit-cover video,
+  .cam-box.fit-cover img.mjpeg-view,
+  .cam-box.fit-cover canvas.downscale-canvas {
+    object-fit: cover;
+  }
+
+  /* Label Nama Kamera & Mode */
+  .cam-label {
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    right: 5px;
+    pointer-events: none;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+  }
+  .cam-label-pill {
+    background: rgba(9, 9, 11, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    pointer-events: auto;
+  }
+  .cam-title-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cam-badge {
+    font-size: 9px;
+    color: #93c5fd;
+    background: rgba(59, 130, 246, 0.22);
+    padding: 0 4px;
+    border-radius: 3px;
+    font-weight: 700;
+    flex-shrink: 0;
+    text-transform: uppercase;
+  }
+  .cam-audio-tag {
+    font-size: 9px;
+    color: #4ade80;
+    background: rgba(34, 197, 94, 0.22);
+    padding: 0 4px;
+    border-radius: 3px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .cam-zoom-badge {
+    font-size: 9px;
+    color: #fde047;
+    background: rgba(234, 179, 8, 0.25);
+    padding: 0 4px;
+    border-radius: 3px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  /* Dropdown Resolusi Interaktif di Label */
+  .res-dropdown-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .cam-res-btn {
+    font-size: 9px;
+    color: #e4e4e7;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    padding: 0 5px;
+    border-radius: 3px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    line-height: 15px;
+    font-family: inherit;
+  }
+  .cam-res-btn:hover {
+    background: rgba(59, 130, 246, 0.35);
+    border-color: #60a5fa;
+    color: #fff;
+  }
+  .cam-res-btn.scaled-active {
+    background: rgba(168, 85, 247, 0.32);
+    border-color: #c084fc;
+    color: #f3e8ff;
+  }
+  .res-caret {
+    font-size: 8px;
+    opacity: 0.85;
+  }
+  .res-menu {
+    display: none;
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    background: #18181b;
+    border: 1px solid #3f3f46;
+    border-radius: 5px;
+    min-width: 112px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.85);
+    z-index: 120;
+    overflow: hidden;
+    padding: 2px 0;
+  }
+  .res-menu.open {
+    display: block;
+  }
+  .res-menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    background: transparent;
+    border: none;
+    color: #d4d4d8;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 5px 8px;
+    text-align: left;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .res-menu-item:hover {
+    background: #27272a;
+    color: #fff;
+  }
+  .res-menu-item.active {
+    background: rgba(37, 99, 235, 0.3);
+    color: #93c5fd;
+  }
+
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #52525b;
+    flex-shrink: 0;
+  }
+  .dot.live { background: #22c55e; }
+  .dot.err { background: #ef4444; }
+  .dot.wait { background: #f59e0b; animation: pulse 1.2s infinite; }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+
+  /* Bar Tombol Aksi */
+  .cam-actions {
+    position: absolute;
+    bottom: 5px;
+    left: 5px;
+    z-index: 25;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    opacity: 0.9;
+    max-width: calc(100% - 10px);
+    transition: opacity 0.2s ease;
+  }
+  .cam-box:hover .cam-actions,
+  .cam-box.maximized .cam-actions { opacity: 1; }
+
+  .cam-actions-items {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    align-items: center;
+  }
+  .cam-actions.slipped .cam-actions-items {
+    display: none;
+  }
+  .cam-actions.slipped {
+    opacity: 0.7;
+  }
+  .cam-actions.slipped:hover {
+    opacity: 1;
+  }
+
+  .cam-box.maximized .cam-actions {
+    top: 8px;
+    bottom: auto;
+    left: auto;
+    right: 8px;
+    gap: 5px;
+    justify-content: flex-end;
+  }
+  .cam-box.maximized .cam-actions-items {
+    gap: 5px;
+  }
+  .cam-box.maximized .cam-label {
+    top: 8px;
+    left: 8px;
+    right: auto;
+    max-width: 58%;
+  }
+  .cam-box.maximized .cam-label-pill {
+    font-size: 12px;
+    padding: 4px 10px;
+  }
+
+  .btn-mini {
+    background: rgba(15, 15, 18, 0.88);
+    color: #e4e4e7;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 4px;
+    width: 21px;
+    height: 21px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+  }
+  .btn-slip-toggle {
+    background: rgba(30, 41, 59, 0.92);
+    border-color: rgba(148, 163, 184, 0.35);
+    color: #93c5fd;
+  }
+  .cam-box.maximized .btn-mini {
+    width: 28px;
+    height: 28px;
+  }
+  .btn-mini:hover { background: #27272a; color: #fff; }
+  .btn-mini:active { background: #2563eb; border-color: #3b82f6; }
+  .btn-mini.active-audio { background: #15803d; border-color: #22c55e; color: #fff; }
+  .btn-mini.active-fit { background: #7c3aed; border-color: #a78bfa; color: #fff; }
+  .btn-mini svg { width: 11px; height: 11px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .cam-box.maximized .btn-mini svg { width: 14px; height: 14px; }
+
+  .status-box {
+    position: absolute;
+    font-size: 11px;
+    color: #a1a1aa;
+    text-align: center;
+    padding: 8px 12px;
+    background: rgba(9, 9, 11, 0.85);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 6px;
+    max-width: 88%;
+    line-height: 1.4;
+    z-index: 8;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  .ext-player-btn {
+    background: #2563eb;
+    color: #fff;
+    border: none;
+    border-radius: 4px;
+    padding: 4px 10px;
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-block;
+  }
+
+  /* Floating Action Buttons */
+  .fab-group {
+    position: fixed;
+    bottom: 10px;
+    right: 10px;
+    z-index: 1000;
+    display: flex;
+    gap: 6px;
+  }
+
+  .fab-btn {
+    background: rgba(24, 24, 27, 0.94);
+    color: #f4f4f5;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 50%;
+    width: 36px;
+    height: 36px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.75);
+  }
+  .fab-btn:hover { background: #27272a; }
+  .fab-btn:active { transform: scale(0.93); background: #2563eb; }
+  .fab-btn.active { background: #ca8a04; border-color: #facc15; color: #000; }
+  .fab-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* Toast Notification */
+  .toast {
+    position: fixed;
+    bottom: 56px;
+    left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: rgba(24, 24, 27, 0.96);
+    border: 1px solid #3f3f46;
+    color: #fff;
+    padding: 7px 14px;
+    border-radius: 20px;
+    font-size: 12px;
+    z-index: 3000;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    white-space: nowrap;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* Modal Pengaturan & Modal Transfer Player */
+  .modal {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.88);
+    z-index: 2000;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+  }
+  .modal.active { display: flex; }
+  .modal-content {
+    background: #18181b;
+    border: 1px solid #27272a;
+    border-radius: 10px;
+    width: 100%;
+    max-width: 740px;
+    max-height: 90dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 16px;
+    border-bottom: 1px solid #27272a;
+    background: #121215;
+  }
+  .modal-header h3 { font-size: 15px; font-weight: 700; }
+  .modal-body {
+    padding: 14px 16px;
+    overflow-y: auto;
+    flex: 1;
+  }
+  .modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 16px;
+    border-top: 1px solid #27272a;
+    background: #121215;
+  }
+
+  .panel-box {
+    background: #121215;
+    border: 1px solid #27272a;
+    padding: 10px 12px;
+    border-radius: 8px;
+    margin-bottom: 10px;
+  }
+  .panel-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: #a1a1aa;
+    margin-bottom: 8px;
+  }
+  .flex-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+
+  input, select, textarea {
+    padding: 7px 9px;
+    background: #27272a;
+    border: 1px solid #3f3f46;
+    color: #fff;
+    border-radius: 5px;
+    font-size: 12px;
+    font-family: inherit;
+    outline: none;
+  }
+  input:focus, select:focus, textarea:focus { border-color: #3b82f6; }
+
+  .channel-item {
+    background: #121215;
+    border: 1px solid #27272a;
+    padding: 8px 10px;
+    border-radius: 6px;
+    margin-bottom: 8px;
+  }
+  .channel-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    color: #71717a;
+    margin-bottom: 5px;
+  }
+  .channel-fields {
+    display: grid;
+    grid-template-columns: 1.1fr 2.2fr 1.3fr;
+    gap: 6px;
+  }
+  @media (max-width: 560px) {
+    .channel-fields { grid-template-columns: 1fr 1fr; }
+    .channel-fields input.url-input { grid-column: span 2; }
+  }
+
+  /* Tombol & Input Audio Terpisah */
+  .audio-extra-wrap {
+    margin-top: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .btn-add-audio {
+    align-self: flex-start;
+    background: rgba(59, 130, 246, 0.14);
+    color: #93c5fd;
+    border: 1px dashed #3b82f6;
+    border-radius: 4px;
+    padding: 4px 9px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .btn-add-audio:hover {
+    background: rgba(59, 130, 246, 0.25);
+    color: #fff;
+  }
+  .audio-input-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .audio-input-row input {
+    flex: 1;
+    border-color: #2563eb;
+    background: #1e293b;
+  }
+  .btn-remove-audio {
+    background: rgba(220, 38, 38, 0.2);
+    color: #fca5a5;
+    border: 1px solid rgba(220, 38, 38, 0.4);
+    border-radius: 4px;
+    padding: 6px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn-remove-audio:hover {
+    background: #dc2626;
+    color: #fff;
+  }
+
+  .btn {
+    padding: 7px 12px;
+    border-radius: 5px;
+    border: none;
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .btn:active { opacity: 0.85; }
+  .btn-save { background: #22c55e; color: #052e16; }
+  .btn-cancel { background: #3f3f46; color: #fff; }
+  .btn-blue { background: #2563eb; color: #fff; }
+  .btn-teal { background: #0d9488; color: #fff; }
+  .btn-red { background: #dc2626; color: #fff; }
+  .btn-amber { background: #d97706; color: #fff; }
+  .btn-purple { background: #7c3aed; color: #fff; }
+
+  .m3u-drawer {
+    display: none;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed #3f3f46;
+  }
+  .m3u-drawer.open { display: block; }
+  .m3u-drawer textarea {
+    width: 100%;
+    height: 90px;
+    resize: vertical;
+    font-family: monospace;
+    font-size: 11px;
+    margin-bottom: 6px;
+  }
+
+  /* Kartu Launcher Player Eksternal */
+  .ext-card {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #121215;
+    border: 1px solid #27272a;
+    padding: 10px 12px;
+    border-radius: 8px;
+    margin-bottom: 8px;
+    gap: 10px;
+  }
+  .ext-card-info {
+    min-width: 0;
+    flex: 1;
+  }
+  .ext-card-name {
+    font-size: 13px;
+    font-weight: 700;
+    color: #f4f4f5;
+    margin-bottom: 2px;
+  }
+  .ext-card-url {
+    font-size: 11px;
+    color: #71717a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+</style>
+</head>
+<body>
+
+<!-- Top Header Bar -->
+<div class="hud-bar" id="hudBar">
+  <div class="hud-left">
+    <select id="hudProfileSelect" class="hud-select" onchange="switchProfileFromHud()" title="Ganti Grup Kamera"></select>
+    <button class="hud-btn hud-btn-live" onclick="syncAllToLiveEdge()" title="Lompatkan Semua Kamera ke Detik Live Paling Baru">
+      <span>Sync Live</span>
+    </button>
+    <button class="hud-btn hud-btn-fit" id="btnGlobalFit" onclick="toggleGlobalFitMode()" title="Ubah Tampilan Utuh (Fit) / Penuh Kotak (Fill)">
+      <span>Fit: Utuh</span>
+    </button>
+    <button class="hud-btn" onclick="openExternalHub()" title="Transfer Semua Channel ke VLC / MX Player / IPTV">
+      <span>Transfer</span>
+    </button>
+    <span class="patrol-badge" id="patrolBadge">PATROL</span>
+  </div>
+  <div class="hud-right">
+    <span class="hud-clock" id="hudClock">00:00:00</span>
+  </div>
+</div>
+
+<!-- Grid Kamera -->
+<div class="grid-container" id="grid"></div>
+
+<!-- Tombol Mengambang -->
+<div class="fab-group" id="fabGroup">
+  <button class="fab-btn" id="btnPatrol" onclick="togglePatrol()" title="Mode Patroli Otomatis">
+    <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+  </button>
+  <button class="fab-btn" onclick="toggleFullScreen()" title="Layar Penuh">
+    <svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>
+  </button>
+  <button class="fab-btn" onclick="openSettings()" title="Pengaturan Kamera">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+  </button>
+</div>
+
+<!-- Toast Notifikasi -->
+<div class="toast" id="toast"></div>
+
+<!-- Modal Transfer ke Player Eksternal -->
+<div class="modal" id="externalHubModal">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3>Transfer Semua ke Player Eksternal</h3>
+      <button class="btn-mini" onclick="closeExternalHub()" title="Tutup" style="width:26px;height:26px;">
+        <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="panel-box">
+        <div class="panel-title">1. Transfer Sekaligus Semua Channel (File .M3U)</div>
+        <p style="font-size:12px; color:#a1a1aa; margin-bottom:10px; line-height:1.45;">
+          Unduh seluruh daftar kamera menjadi satu file playlist <b>.m3u</b> lalu buka menggunakan <b>VLC, MX Player, OTT Navigator, atau Televizo</b> agar semua channel langsung masuk daftar putar.
+        </p>
+        <div class="flex-row">
+          <button class="btn btn-save" onclick="exportM3uPlaylist(false)">Unduh .M3U (Grup Aktif)</button>
+          <button class="btn btn-blue" onclick="exportM3uPlaylist(true)">Unduh .M3U (Semua Grup)</button>
+          <button class="btn btn-teal" onclick="copyM3uToClipboard()">Salin Teks .M3U</button>
+        </div>
+      </div>
+
+      <div class="panel-box">
+        <div class="panel-title">2. Peluncur Langsung Per Kamera (Android Intent)</div>
+        <div class="flex-row" style="margin-bottom:10px;">
+          <span style="font-size:12px;">Target Aplikasi Player:</span>
+          <select id="targetExtApp" onchange="renderExternalCards()">
+            <option value="auto">Auto-Pilih di HP (VLC / MX / nPlayer)</option>
+            <option value="org.videolan.vlc">VLC for Android</option>
+            <option value="com.mxtech.videoplayer.ad">MX Player (Gratis)</option>
+            <option value="com.mxtech.videoplayer.pro">MX Player Pro</option>
+            <option value="com.newin.nplayer.pro">nPlayer</option>
+          </select>
+        </div>
+        <div id="externalCardsList"></div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-cancel" onclick="closeExternalHub()">Tutup</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Pengaturan -->
+<div class="modal" id="settingsModal">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3>Pengaturan Multi-Grid Universal</h3>
+      <button class="btn-mini" onclick="closeSettings()" title="Tutup" style="width:26px;height:26px;">
+        <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+
+    <div class="modal-body">
+      <!-- Manajemen Grup / Profil -->
+      <div class="panel-box">
+        <div class="panel-title">Grup / Profil Kamera</div>
+        <div class="flex-row">
+          <select id="modalProfileSelect" onchange="changeModalProfile()" style="flex:1; min-width:140px; font-weight:600;"></select>
+          <button class="btn btn-blue" onclick="createNewProfile()">+ Grup Baru</button>
+          <button class="btn btn-amber" onclick="renameCurrentProfile()">Ubah Nama</button>
+          <button class="btn btn-red" onclick="deleteCurrentProfile()">Hapus</button>
+        </div>
+      </div>
+
+      <!-- Tata Letak & Performa Real-Time -->
+      <div class="panel-box">
+        <div class="panel-title">Tata Letak Grid & Mode Real-Time (Zero-Buffer)</div>
+        <div class="flex-row" style="justify-content:space-between; margin-bottom:8px;">
+          <div class="flex-row">
+            <span style="font-size:12px;">Jumlah Grid:</span>
+            <select id="gridCountSelect" onchange="changeGridSelection()" style="font-weight:bold;">
+              <option value="1">1 Grid (1x1)</option>
+              <option value="4">4 Grid (2x2)</option>
+              <option value="6">6 Grid (3x2)</option>
+              <option value="8">8 Grid (4x2)</option>
+              <option value="9">9 Grid (3x3)</option>
+              <option value="10">10 Grid (5x2)</option>
+              <option value="12">12 Grid (4x3)</option>
+              <option value="16">16 Grid (4x4)</option>
+            </select>
+          </div>
+          <div class="flex-row">
+            <span style="font-size:12px;">Mode Latensi:</span>
+            <select id="streamSmoothSelect" style="font-weight:bold; color:#4ade80;">
+              <option value="realtime">True Real-Time (Anti Delay)</option>
+              <option value="balanced">Seimbang (Buffer 3 Detik)</option>
+              <option value="smooth">Anti-Putus (Sinyal Lemah)</option>
+            </select>
+          </div>
+        </div>
+        <div class="flex-row" style="justify-content:space-between;">
+          <div class="flex-row">
+            <span style="font-size:12px;">Jeda Patroli:</span>
+            <select id="patrolIntervalSelect">
+              <option value="5">5 Detik</option>
+              <option value="10" selected>10 Detik</option>
+              <option value="15">15 Detik</option>
+              <option value="30">30 Detik</option>
+              <option value="60">60 Detik</option>
+            </select>
+          </div>
+          <label style="display:flex; align-items:center; gap:5px; font-size:12px; cursor:pointer;">
+            <input type="checkbox" id="pauseBgCheck" checked> Pause kamera latar saat Maximize
+          </label>
+        </div>
+      </div>
+
+      <!-- Import / Export JSON & M3U -->
+      <div class="panel-box">
+        <div class="panel-title">Backup JSON & Export / Import Playlist M3U</div>
+        <div class="flex-row">
+          <input type="text" id="fileNameInput" value="cctv-universal-backup" placeholder="Nama file..." style="flex:1; min-width:130px;">
+          <button class="btn btn-blue" onclick="exportConfigFile()">Export JSON</button>
+          <button class="btn btn-teal" onclick="document.getElementById('fileImporter').click()">Import JSON</button>
+          <button class="btn btn-purple" onclick="exportM3uPlaylist(true)">Export .M3U</button>
+          <button class="btn btn-amber" onclick="toggleM3uDrawer()">Import .M3U</button>
+          <input type="file" id="fileImporter" accept=".json,application/json" style="display:none;" onchange="importConfigFile(event)">
+          <input type="file" id="m3uFileImporter" accept=".m3u,.m3u8,text/plain" style="display:none;" onchange="importM3uFile(event)">
+        </div>
+
+        <div class="m3u-drawer" id="m3uDrawer">
+          <textarea id="m3uTextInput" placeholder="Tempel isi playlist #EXTM3U di sini, atau klik tombol Unggah File .M3U di bawah...&#10;Mendukung .m3u8, .flv, .ts, .mpd, .mp4, MJPEG, YouTube, RTSP, dll."></textarea>
+          <div class="flex-row" style="justify-content:space-between;">
+            <button class="btn btn-cancel" onclick="document.getElementById('m3uFileImporter').click()">Unggah File .M3U / .M3U8</button>
+            <div class="flex-row">
+              <select id="m3uModeDefault">
+                <option value="auto">Player: Auto (Smart)</option>
+                <option value="hls">Player: HLS.js (Real-Time)</option>
+                <option value="native">Player: Native</option>
+                <option value="flv">Player: FLV / TS</option>
+              </select>
+              <button class="btn btn-save" onclick="parseM3uAndApply()">Masukkan ke Slot Grid</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Daftar Input Channel -->
+      <div id="inputsContainer"></div>
+    </div>
+
+    <div class="modal-footer">
+      <button class="btn btn-cancel" onclick="closeSettings()">Batal</button>
+      <button class="btn btn-save" onclick="saveSettings()">Simpan & Terapkan</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const STORAGE_KEY = 'cctv_pro_state_v1';
+
+  const PLAYER_MODES = [
+    { value: 'auto', label: 'Auto (Smart)' },
+    { value: 'hls', label: 'HLS.js (Real-Time)' },
+    { value: 'native', label: 'Native (HP/MP4)' },
+    { value: 'flv', label: 'FLV / TS (NVR)' },
+    { value: 'dash', label: 'DASH (.mpd)' },
+    { value: 'mjpeg', label: 'MJPEG / Foto' },
+    { value: 'iframe', label: 'Web Iframe' }
+  ];
+
+  const RES_OPTIONS = [
+    { value: 'source', label: 'Sumber Asli' },
+    { value: '1440', label: '2K (1440p)' },
+    { value: '1080', label: '1080p' },
+    { value: '720', label: '720p' },
+    { value: '480', label: '480p' }
+  ];
+
+  const ICONS = {
+    slipOpen: `<svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg>`,
+    slipClose: `<svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg>`,
+    zoomReset: `<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="8" y1="11" x2="14" y2="11"></line></svg>`,
+    mode: `<svg viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>`,
+    reload: `<svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>`,
+    snap: `<svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>`,
+    muted: `<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>`,
+    unmuted: `<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>`,
+    swap: `<svg viewBox="0 0 24 24"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg>`,
+    ext: `<svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>`,
+    fit: `<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"></rect><polyline points="9 9 7 9 7 11"></polyline><polyline points="15 15 17 15 17 13"></polyline></svg>`,
+    max: `<svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>`,
+    min: `<svg viewBox="0 0 24 24"><polyline points="4 14 10 14 10 20"></polyline><polyline points="20 10 14 10 14 4"></polyline><line x1="14" y1="10" x2="21" y2="3"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>`,
+    play: `<svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>`,
+    pause: `<svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>`
+  };
+
+  function createEmptyCams() {
+    const arr = [
+      { name: "BATU 4", url: "https://cctvnusantara.com/api/stream?id=batu-4", audioUrl: "", mode: "auto", targetRes: "source" },
+      { name: "BANYUWANGI 76", url: "https://cctvbanyuwangi.24hour.id/hls/76/main_stream.m3u8", audioUrl: "", mode: "auto", targetRes: "source" }
+    ];
+    while (arr.length < 16) {
+      arr.push({ name: `CAM ${arr.length + 1}`, url: "", audioUrl: "", mode: "auto", targetRes: "source" });
+    }
+    return arr;
+  }
+
+  function loadInitialState() {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed.profiles && parsed.profiles.length > 0) {
+          parsed.smoothMode = parsed.smoothMode || 'realtime';
+          return parsed;
+        }
+      } catch (e) {}
+    }
+    const legacyCams = JSON.parse(localStorage.getItem('cctv_6grid_v3')) || createEmptyCams();
+    while (legacyCams.length < 16) legacyCams.push({ name: `CAM ${legacyCams.length + 1}`, url: "", audioUrl: "", mode: "auto", targetRes: "source" });
+    const legacyCount = parseInt(localStorage.getItem('cctv_grid_count'), 10) || 6;
+
+    return {
+      activeProfileId: 'prof_1',
+      patrolInterval: 10,
+      pauseBgOnMax: true,
+      smoothMode: 'realtime',
+      globalFitMode: 'contain',
+      profiles: [
+        { id: 'prof_1', name: 'Utama', gridCount: legacyCount, cams: legacyCams }
+      ]
+    };
+  }
+
+  let appState = loadInitialState();
+  let playerInstances = [];
+  let audioInstances = [];
+  let reconnectTimers = [];
+  let watchdogTimers = [];
+  let staggerTimers = [];
+  let downscaleLoops = [];
+  let nativeHeights = [];
+  let zoomStates = [];
+  let maximizedIdx = null;
+  let unmutedIdx = null;
+  let swapSourceIdx = null;
+
+  let patrolTimer = null;
+  let patrolCursor = -1;
+  let wakeLock = null;
+
+  function saveAppState() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+  }
+
+  function getActiveProfile() {
+    let prof = appState.profiles.find(p => p.id === appState.activeProfileId);
+    if (!prof) {
+      prof = appState.profiles[0];
+      appState.activeProfileId = prof.id;
+    }
+    while (prof.cams.length < 16) {
+      prof.cams.push({ name: `CAM ${prof.cams.length + 1}`, url: "", audioUrl: "", mode: "auto", targetRes: "source" });
+    }
+    prof.cams.forEach(c => {
+      if (typeof c.audioUrl === 'undefined') c.audioUrl = "";
+      if (typeof c.targetRes === 'undefined') c.targetRes = "source";
+    });
+    return prof;
+  }
+
+  function showToast(text) {
+    const el = document.getElementById('toast');
+    el.textContent = text;
+    el.classList.add('show');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  function startClock() {
+    const el = document.getElementById('hudClock');
+    const tick = () => {
+      const now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      el.textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    };
+    tick();
+    setInterval(tick, 1000);
+  }
+
+  async function requestWakeLock() {
+    if ('wakeLock' in navigator) {
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+      } catch (err) {}
+    }
+  }
+
+  // Tutup dropdown resolusi bila klik di luar
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.res-dropdown-wrap')) {
+      document.querySelectorAll('.res-menu.open').forEach(m => m.classList.remove('open'));
+    }
+  });
+
+  function toggleResMenu(idx) {
+    const menu = document.getElementById(`res-menu-${idx}`);
+    if (!menu) return;
+    const willOpen = !menu.classList.contains('open');
+    document.querySelectorAll('.res-menu.open').forEach(m => m.classList.remove('open'));
+    if (willOpen) menu.classList.add('open');
+  }
+
+  function updateResBadgeDisplay(idx) {
+    const prof = getActiveProfile();
+    const cam = prof.cams[idx];
+    const wrap = document.getElementById(`res-wrap-${idx}`);
+    const labelEl = document.getElementById(`res-text-${idx}`);
+    const btn = document.getElementById(`res-btn-${idx}`);
+    const menu = document.getElementById(`res-menu-${idx}`);
+    if (!wrap || !labelEl || !btn || !menu) return;
+
+    const target = cam.targetRes || 'source';
+    const srcH = nativeHeights[idx] || 0;
+
+    if (!srcH && target === 'source') {
+      wrap.style.display = 'none';
+      return;
+    }
+
+    wrap.style.display = 'inline-flex';
+    const srcText = srcH ? (srcH >= 1400 && srcH <= 1500 ? '2K' : `${srcH}p`) : 'Auto';
+
+    if (target === 'source') {
+      labelEl.textContent = srcText;
+      btn.classList.remove('scaled-active');
+    } else {
+      const targetLabel = target === '1440' ? '2K' : `${target}p`;
+      labelEl.textContent = srcH ? `${targetLabel} (${srcText})` : targetLabel;
+      btn.classList.add('scaled-active');
+    }
+
+    menu.querySelectorAll('.res-menu-item').forEach(item => {
+      item.classList.toggle('active', item.dataset.val === target);
+    });
+  }
+
+  function applyHlsLevelCap(hls, targetRes) {
+    if (!hls || !hls.levels || hls.levels.length === 0) return false;
+    if (targetRes === 'source') {
+      hls.autoLevelCapping = -1;
+      hls.currentLevel = -1;
+      return true;
+    }
+    const maxH = parseInt(targetRes, 10);
+    let bestIdx = -1;
+    let bestHeight = 0;
+
+    hls.levels.forEach((lvl, i) => {
+      const h = lvl.height || 0;
+      if (h > 0 && h <= maxH && h >= bestHeight) {
+        bestHeight = h;
+        bestIdx = i;
+      }
+    });
+
+    // Jika tidak ada yang lebih rendah, ambil level terendah yang tersedia
+    if (bestIdx === -1) {
+      let lowestH = Infinity;
+      hls.levels.forEach((lvl, i) => {
+        const h = lvl.height || 0;
+        if (h > 0 && h < lowestH) {
+          lowestH = h;
+          bestIdx = i;
+        }
+      });
+    }
+
+    if (bestIdx !== -1) {
+      hls.autoLevelCapping = bestIdx;
+      hls.nextLevel = bestIdx;
+      return true;
+    }
+    return false;
+  }
+
+  function stopDownscaleRender(idx) {
+    if (downscaleLoops[idx]) {
+      cancelAnimationFrame(downscaleLoops[idx]);
+      downscaleLoops[idx] = null;
+    }
+    const box = document.getElementById(`box-${idx}`);
+    if (!box) return;
+    const canvas = box.querySelector('canvas.downscale-canvas');
+    if (canvas) canvas.remove();
+    const video = box.querySelector('video');
+    if (video) {
+      video.style.display = 'block';
+    }
+  }
+
+  function applyClientRenderDownscale(idx, targetRes) {
+    stopDownscaleRender(idx);
+    const box = document.getElementById(`box-${idx}`);
+    if (!box) return;
+    const video = box.querySelector('video');
+    if (!video || targetRes === 'source') return;
+
+    const targetH = parseInt(targetRes, 10);
+    const srcH = video.videoHeight || nativeHeights[idx] || 0;
+    const srcW = video.videoWidth || 0;
+
+    // Jika resolusi asli sudah <= target, tidak perlu downscale kanvas
+    if (!srcH || !srcW || srcH <= targetH) return;
+
+    const ratio = targetH / srcH;
+    const targetW = Math.max(2, Math.round(srcW * ratio));
+
+    const canvas = document.createElement('canvas');
+    canvas.className = 'downscale-canvas';
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+
+    video.style.display = 'none';
+    box.insertBefore(canvas, video);
+    applyMediaTransform(idx);
+
+    let lastDraw = 0;
+    const fpsInterval = 1000 / 24; // Render halus 24fps hemat GPU HP
+
+    const renderLoop = (now) => {
+      if (!document.body.contains(canvas)) return;
+      downscaleLoops[idx] = requestAnimationFrame(renderLoop);
+
+      if (maximizedIdx !== null && maximizedIdx !== idx && appState.pauseBgOnMax) return;
+      if (document.hidden || video.paused || video.readyState < 2) return;
+
+      if (now - lastDraw >= fpsInterval) {
+        lastDraw = now;
+        try {
+          ctx.drawImage(video, 0, 0, targetW, targetH);
+        } catch (e) {
+          // Jika stream terkena blokir CORS pada canvas, kembalikan ke elemen video normal
+          stopDownscaleRender(idx);
+        }
+      }
+    };
+    downscaleLoops[idx] = requestAnimationFrame(renderLoop);
+  }
+
+  function setCamResolution(idx, val) {
+    const prof = getActiveProfile();
+    const cam = prof.cams[idx];
+    cam.targetRes = val;
+    saveAppState();
+
+    const menu = document.getElementById(`res-menu-${idx}`);
+    if (menu) menu.classList.remove('open');
+
+    const inst = playerInstances[idx];
+    if (inst && inst.type === 'hls' && inst.player) {
+      applyHlsLevelCap(inst.player, val);
+    }
+
+    applyClientRenderDownscale(idx, val);
+    updateResBadgeDisplay(idx);
+
+    const optObj = RES_OPTIONS.find(o => o.value === val);
+    showToast(`${cam.name}: Resolusi ${optObj ? optObj.label : val}`);
+  }
+
+  function toggleActionSlip(idx) {
+    const bar = document.getElementById(`actions-${idx}`);
+    const btn = document.getElementById(`slip-btn-${idx}`);
+    if (!bar || !btn) return;
+    const isSlipped = bar.classList.toggle('slipped');
+    btn.innerHTML = isSlipped ? ICONS.slipOpen : ICONS.slipClose;
+    btn.title = isSlipped ? 'Buka Bar Tombol' : 'Lipat (Slip) Bar Tombol';
+  }
+
+  function applyGlobalFitState() {
+    const isCover = appState.globalFitMode === 'cover';
+    document.body.classList.toggle('fit-cover', isCover);
+    const btn = document.getElementById('btnGlobalFit');
+    if (btn) {
+      btn.classList.toggle('fill-active', isCover);
+      btn.innerHTML = `<span>Fit: ${isCover ? 'Penuh' : 'Utuh'}</span>`;
+    }
+  }
+
+  function toggleGlobalFitMode() {
+    appState.globalFitMode = (appState.globalFitMode === 'cover') ? 'contain' : 'cover';
+    saveAppState();
+    applyGlobalFitState();
+    showToast(appState.globalFitMode === 'cover' ? 'Mode Layar: Penuh Kotak (Crop/Fill)' : 'Mode Layar: Utuh Proporsional (Contain)');
+  }
+
+  function toggleBoxFitMode(idx) {
+    const box = document.getElementById(`box-${idx}`);
+    const btn = document.getElementById(`fit-btn-${idx}`);
+    if (!box) return;
+    const isGlobalCover = document.body.classList.contains('fit-cover');
+    const hasLocalCover = box.classList.contains('fit-cover');
+
+    if (isGlobalCover) {
+      document.body.classList.remove('fit-cover');
+      appState.globalFitMode = 'contain';
+      applyGlobalFitState();
+      box.classList.add('fit-cover');
+      if (btn) btn.classList.add('active-fit');
+      showToast('Kotak ini: Penuh (Fill)');
+    } else {
+      const next = !hasLocalCover;
+      box.classList.toggle('fit-cover', next);
+      if (btn) btn.classList.toggle('active-fit', next);
+      showToast(next ? 'Kotak ini: Penuh (Fill)' : 'Kotak ini: Utuh (Fit)');
+    }
+  }
+
+  function applyMediaTransform(idx) {
+    const box = document.getElementById(`box-${idx}`);
+    if (!box) return;
+    const mediaList = box.querySelectorAll('video, img.mjpeg-view, canvas.downscale-canvas');
+    const zBadge = document.getElementById(`zoom-badge-${idx}`);
+    const zResetBtn = document.getElementById(`zreset-btn-${idx}`);
+    const st = zoomStates[idx] || { scale: 1, x: 0, y: 0 };
+
+    if (st.scale <= 1.02) {
+      st.scale = 1;
+      st.x = 0;
+      st.y = 0;
+    } else {
+      const maxOffsetX = (box.clientWidth * (st.scale - 1)) / 2;
+      const maxOffsetY = (box.clientHeight * (st.scale - 1)) / 2;
+      st.x = Math.max(-maxOffsetX, Math.min(maxOffsetX, st.x));
+      st.y = Math.max(-maxOffsetY, Math.min(maxOffsetY, st.y));
+    }
+
+    mediaList.forEach(media => {
+      media.style.transform = `translate3d(${st.x}px, ${st.y}px, 0px) scale(${st.scale})`;
+    });
+
+    const isZoomed = st.scale > 1.02;
+    if (zBadge) {
+      if (isZoomed) {
+        zBadge.textContent = `${st.scale.toFixed(1)}x`;
+        zBadge.style.display = 'inline-block';
+      } else {
+        zBadge.style.display = 'none';
+      }
+    }
+    if (zResetBtn) {
+      zResetBtn.style.display = isZoomed ? 'flex' : 'none';
+    }
+  }
+
+  function resetZoom(idx, notify = false) {
+    zoomStates[idx] = { scale: 1, x: 0, y: 0 };
+    applyMediaTransform(idx);
+    if (notify) showToast('Zoom direset (1.0x)');
+  }
+
+  function attachPinchAndPan(box, idx) {
+    zoomStates[idx] = { scale: 1, x: 0, y: 0 };
+    let initialDist = 0;
+    let initialScale = 1;
+    let isPanning = false;
+    let startX = 0, startY = 0;
+    let lastTapTime = 0;
+    let lastTapX = 0, lastTapY = 0;
+    let lastTouchHandledAt = 0;
+
+    const getDistance = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    box.addEventListener('touchstart', (e) => {
+      if (e.target.closest('.cam-actions') || e.target.closest('.res-dropdown-wrap')) return;
+
+      if (e.touches.length === 2) {
+        isPanning = false;
+        lastTapTime = 0;
+        initialDist = getDistance(e.touches[0], e.touches[1]);
+        initialScale = zoomStates[idx].scale;
+      } else if (e.touches.length === 1) {
+        const touch = e.touches[0];
+        const now = Date.now();
+        const moveDist = Math.hypot(touch.clientX - lastTapX, touch.clientY - lastTapY);
+
+        if (now - lastTapTime < 350 && moveDist < 30) {
+          e.preventDefault();
+          lastTapTime = 0;
+          lastTouchHandledAt = now;
+          toggleMaximize(idx);
+          return;
+        }
+
+        lastTapTime = now;
+        lastTapX = touch.clientX;
+        lastTapY = touch.clientY;
+
+        if (zoomStates[idx].scale > 1.02) {
+          isPanning = true;
+          startX = touch.clientX - zoomStates[idx].x;
+          startY = touch.clientY - zoomStates[idx].y;
+        }
+      }
+    }, { passive: false });
+
+    box.addEventListener('touchmove', (e) => {
+      if (e.target.closest('.cam-actions') || e.target.closest('.res-dropdown-wrap')) return;
+
+      if (e.touches.length === 2 && initialDist > 0) {
+        e.preventDefault();
+        const currentDist = getDistance(e.touches[0], e.touches[1]);
+        const ratio = currentDist / initialDist;
+        zoomStates[idx].scale = Math.max(1, Math.min(5, initialScale * ratio));
+        applyMediaTransform(idx);
+      } else if (e.touches.length === 1 && isPanning && zoomStates[idx].scale > 1.02) {
+        e.preventDefault();
+        zoomStates[idx].x = e.touches[0].clientX - startX;
+        zoomStates[idx].y = e.touches[0].clientY - startY;
+        applyMediaTransform(idx);
+      }
+    }, { passive: false });
+
+    box.addEventListener('touchend', (e) => {
+      if (e.touches.length < 2) initialDist = 0;
+      if (e.touches.length === 0) isPanning = false;
+    });
+
+    box.addEventListener('dblclick', (e) => {
+      if (e.target.closest('.cam-actions') || e.target.closest('.res-dropdown-wrap')) return;
+      if (Date.now() - lastTouchHandledAt < 500) return;
+      toggleMaximize(idx);
+    });
+
+    box.addEventListener('wheel', (e) => {
+      if (e.target.closest('.cam-actions') || e.target.closest('.res-dropdown-wrap')) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.25 : -0.25;
+      zoomStates[idx].scale = Math.max(1, Math.min(5, zoomStates[idx].scale + delta));
+      applyMediaTransform(idx);
+    }, { passive: false });
+  }
+
+  function jumpVideoToLiveEdge(video, inst) {
+    if (!video) return;
+    if (inst && inst.type === 'hls' && inst.player && inst.player.liveSyncPosition) {
+      if (inst.player.liveSyncPosition - video.currentTime > 2.2) {
+        video.currentTime = inst.player.liveSyncPosition;
+      }
+      return;
+    }
+    if (video.buffered && video.buffered.length > 0) {
+      const end = video.buffered.end(video.buffered.length - 1);
+      if (end - video.currentTime > 2.2) {
+        video.currentTime = Math.max(0, end - 0.6);
+      }
+    }
+  }
+
+  function syncAllToLiveEdge() {
+    const prof = getActiveProfile();
+    for (let i = 0; i < prof.gridCount; i++) {
+      const v = document.querySelector(`#box-${i} video`);
+      if (v) {
+        jumpVideoToLiveEdge(v, playerInstances[i]);
+        if (v.paused) v.play().catch(() => {});
+      }
+      const a = document.querySelector(`#box-${i} audio`);
+      if (a) {
+        jumpVideoToLiveEdge(a, audioInstances[i]);
+        if (a.paused && unmutedIdx === i) a.play().catch(() => {});
+      }
+    }
+    showToast('Semua kamera disinkronkan ke detik LIVE terbaru!');
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      requestWakeLock();
+      syncAllToLiveEdge();
+    }
+  });
+
+  function renderHudProfiles() {
+    const sel = document.getElementById('hudProfileSelect');
+    sel.innerHTML = '';
+    appState.profiles.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = `${p.name} (${p.gridCount})`;
+      if (p.id === appState.activeProfileId) opt.selected = true;
+      sel.appendChild(opt);
+    });
+  }
+
+  function switchProfileFromHud() {
+    if (patrolTimer) togglePatrol();
+    exitMaximize();
+    appState.activeProfileId = document.getElementById('hudProfileSelect').value;
+    saveAppState();
+    initGrid();
+  }
+
+  function updateGridColumns() {
+    const prof = getActiveProfile();
+    const gridCount = prof.gridCount;
+    const grid = document.getElementById('grid');
+    const isPortrait = window.innerHeight > window.innerWidth;
+    let cols = 3, rows = 2;
+
+    if (gridCount === 1) { cols = 1; rows = 1; }
+    else if (isPortrait) {
+      if (gridCount <= 4) { cols = 2; rows = 2; }
+      else if (gridCount <= 6) { cols = 2; rows = 3; }
+      else if (gridCount <= 8) { cols = 2; rows = 4; }
+      else if (gridCount <= 9) { cols = 3; rows = 3; }
+      else if (gridCount <= 12) { cols = 3; rows = 4; }
+      else { cols = 4; rows = 4; }
+    } else {
+      if (gridCount <= 4) { cols = 2; rows = 2; }
+      else if (gridCount <= 6) { cols = 3; rows = 2; }
+      else if (gridCount <= 8) { cols = 4; rows = 2; }
+      else if (gridCount <= 9) { cols = 3; rows = 3; }
+      else if (gridCount <= 10) { cols = 5; rows = 2; }
+      else if (gridCount <= 12) { cols = 4; rows = 3; }
+      else { cols = 4; rows = 4; }
+    }
+
+    grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+    grid.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
+  }
+
+  window.addEventListener('resize', updateGridColumns);
+
+  function toggleFullScreen() {
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+      const el = document.documentElement;
+      if (el.requestFullscreen) el.requestFullscreen();
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    } else {
+      if (document.exitFullscreen) document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    }
+  }
+
+  function extractYouTubeId(url) {
+    const regExp = /(?:youtube\.com\/(?:watch\?v=|live\/|embed\/)|youtu\.be\/)([^&?\/\s]{11})/;
+    const match = url.match(regExp);
+    return match ? match[1] : null;
+  }
+
+  function resolveEffectiveMode(url, requestedMode) {
+    const lower = url.toLowerCase();
+    if (/^(rtsp|rtmp|mms|srt):\/\//i.test(url)) return 'external_only';
+    if (extractYouTubeId(url)) return 'youtube';
+
+    if (requestedMode && requestedMode !== 'auto') return requestedMode;
+
+    if (/\.(flv|ts)(\?|$)/i.test(lower)) return 'flv';
+    if (/\.mpd(\?|$)/i.test(lower)) return 'dash';
+    if (/\.(mp4|webm|ogg|mov)(\?|$)/i.test(lower)) return 'native';
+    if (/(mjpeg|mjpg|videostream\.cgi|nphMotionJpeg|snapshot\.jpg|axis-cgi\/mjpg)/i.test(lower)) return 'mjpeg';
+    if (/\.m3u8(\?|$)/i.test(lower)) {
+      return (typeof Hls !== 'undefined' && Hls.isSupported()) ? 'hls' : 'native';
+    }
+    if (/\/api\/stream|embed|player|html/i.test(lower)) return 'iframe';
+
+    return (typeof Hls !== 'undefined' && Hls.isSupported()) ? 'hls' : 'native';
+  }
+
+  function cleanupAudioSlot(idx) {
+    const aInst = audioInstances[idx];
+    if (aInst) {
+      try {
+        if (aInst.type === 'hls' && aInst.player) aInst.player.destroy();
+      } catch (e) {}
+      audioInstances[idx] = null;
+    }
+    const box = document.getElementById(`box-${idx}`);
+    if (box) {
+      const oldAudio = box.querySelector('audio');
+      if (oldAudio) {
+        oldAudio.pause();
+        oldAudio.removeAttribute('src');
+        oldAudio.load();
+        oldAudio.remove();
+      }
+    }
+  }
+
+  function setupSeparateAudio(idx, audioUrl, box) {
+    cleanupAudioSlot(idx);
+    const cleanAudioUrl = (audioUrl || '').trim();
+    if (!cleanAudioUrl) return;
+
+    const audio = document.createElement('audio');
+    audio.muted = (unmutedIdx !== idx);
+    audio.autoplay = true;
+    audio.preload = 'none';
+    audio.style.display = 'none';
+    box.appendChild(audio);
+
+    const isM3u8 = /\.m3u8(\?|$)/i.test(cleanAudioUrl) || !/\.(mp3|aac|ogg|wav|m4a|mp4)(\?|$)/i.test(cleanAudioUrl);
+
+    if (isM3u8 && typeof Hls !== 'undefined' && Hls.isSupported()) {
+      const hls = new Hls(getHlsConfig());
+      hls.loadSource(cleanAudioUrl);
+      hls.attachMedia(audio);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (unmutedIdx === idx) audio.play().catch(() => {});
+      });
+      hls.on(Hls.Events.ERROR, (event, data) => {
+        if (data.fatal) {
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+          else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+        }
+      });
+      audioInstances[idx] = { type: 'hls', player: hls };
+    } else {
+      audio.src = cleanAudioUrl;
+      if (unmutedIdx === idx) audio.play().catch(() => {});
+      audioInstances[idx] = { type: 'native', player: null };
+    }
+  }
+
+  function cleanupSlot(idx) {
+    if (staggerTimers[idx]) {
+      clearTimeout(staggerTimers[idx]);
+      staggerTimers[idx] = null;
+    }
+    if (reconnectTimers[idx]) {
+      clearTimeout(reconnectTimers[idx]);
+      reconnectTimers[idx] = null;
+    }
+    if (watchdogTimers[idx]) {
+      clearInterval(watchdogTimers[idx]);
+      watchdogTimers[idx] = null;
+    }
+    stopDownscaleRender(idx);
+    nativeHeights[idx] = 0;
+
+    const inst = playerInstances[idx];
+    if (inst) {
+      try {
+        if (inst.type === 'hls' && inst.player) inst.player.destroy();
+        else if (inst.type === 'flv' && inst.player) {
+          inst.player.pause();
+          inst.player.unload();
+          inst.player.detachMediaElement();
+          inst.player.destroy();
+        }
+        else if (inst.type === 'dash' && inst.player) inst.player.reset();
+        else if (inst.type === 'mjpeg' && inst.timer) clearInterval(inst.timer);
+      } catch (e) {}
+      playerInstances[idx] = null;
+    }
+    cleanupAudioSlot(idx);
+
+    const box = document.getElementById(`box-${idx}`);
+    if (box) {
+      const oldMedia = box.querySelector('video, iframe, img.mjpeg-view');
+      if (oldMedia) {
+        if (oldMedia.tagName === 'VIDEO') {
+          oldMedia.onplaying = null;
+          oldMedia.onerror = null;
+          oldMedia.onloadedmetadata = null;
+          oldMedia.onloadeddata = null;
+          oldMedia.oncanplay = null;
+          oldMedia.onwaiting = null;
+          oldMedia.pause();
+          oldMedia.removeAttribute('src');
+          oldMedia.load();
+        }
+        oldMedia.remove();
+      }
+    }
+  }
+
+  function initGrid() {
+    applyGlobalFitState();
+    renderHudProfiles();
+    const prof = getActiveProfile();
+    const grid = document.getElementById('grid');
+
+    for (let i = 0; i < 16; i++) cleanupSlot(i);
+    grid.innerHTML = '';
+    maximizedIdx = null;
+    unmutedIdx = null;
+    swapSourceIdx = null;
+
+    updateGridColumns();
+
+    for (let idx = 0; idx < prof.gridCount; idx++) {
+      const cam = prof.cams[idx];
+      const hasCustomAudio = Boolean((cam.audioUrl || '').trim());
+      const box = document.createElement('div');
+      box.className = 'cam-box';
+      box.id = `box-${idx}`;
+
+      const resMenuItems = RES_OPTIONS.map(opt =>
+        `<button type="button" class="res-menu-item ${(cam.targetRes || 'source') === opt.value ? 'active' : ''}" data-val="${opt.value}" onclick="event.stopPropagation(); setCamResolution(${idx}, '${opt.value}')"><span>${opt.label}</span></button>`
+      ).join('');
+
+      const labelDiv = document.createElement('div');
+      labelDiv.className = 'cam-label';
+      labelDiv.innerHTML = `
+        <div class="cam-label-pill">
+          <span class="dot" id="dot-${idx}"></span>
+          <span class="cam-title-text" id="title-${idx}"></span>
+          <span class="cam-badge" id="mode-badge-${idx}" style="display:none;"></span>
+          <span class="cam-audio-tag" id="audio-badge-${idx}" style="display:${hasCustomAudio ? 'inline-block' : 'none'};" title="Menggunakan Audio Terpisah">+AUD</span>
+          <div class="res-dropdown-wrap" id="res-wrap-${idx}" style="display:none;">
+            <button type="button" class="cam-res-btn" id="res-btn-${idx}" onclick="event.stopPropagation(); toggleResMenu(${idx})" title="Pilih Kualitas / Render Resolusi">
+              <span id="res-text-${idx}">Auto</span>
+              <span class="res-caret">▾</span>
+            </button>
+            <div class="res-menu" id="res-menu-${idx}">
+              ${resMenuItems}
+            </div>
+          </div>
+          <span class="cam-zoom-badge" id="zoom-badge-${idx}" style="display:none;">1.0x</span>
+        </div>`;
+      labelDiv.querySelector('.cam-title-text').textContent = cam.name || `CAM ${idx + 1}`;
+
+      const actionsDiv = document.createElement('div');
+      actionsDiv.className = 'cam-actions';
+      actionsDiv.id = `actions-${idx}`;
+      actionsDiv.innerHTML = `
+        <button class="btn-mini btn-slip-toggle" id="slip-btn-${idx}" onclick="event.stopPropagation(); toggleActionSlip(${idx})" title="Lipat / Buka Bar Tombol">${ICONS.slipClose}</button>
+        <div class="cam-actions-items">
+          <button class="btn-mini" id="zreset-btn-${idx}" style="display:none; color:#fde047; border-color:#facc15;" onclick="event.stopPropagation(); resetZoom(${idx}, true)" title="Reset Zoom (1.0x)">${ICONS.zoomReset}</button>
+          <button class="btn-mini" id="audio-btn-${idx}" onclick="event.stopPropagation(); toggleAudio(${idx})" title="Suara Mute/Unmute">${ICONS.muted}</button>
+          <button class="btn-mini" onclick="event.stopPropagation(); takeSnapshot(${idx})" title="Ambil Foto (Snapshot)">${ICONS.snap}</button>
+          <button class="btn-mini" id="fit-btn-${idx}" onclick="event.stopPropagation(); toggleBoxFitMode(${idx})" title="Fit Utuh / Penuh Kotak (Crop)">${ICONS.fit}</button>
+          <button class="btn-mini" onclick="event.stopPropagation(); startSwap(${idx})" title="Tukar Posisi Kotak">${ICONS.swap}</button>
+          <button class="btn-mini" onclick="event.stopPropagation(); switchModeQuick(${idx})" title="Ganti Engine Player">${ICONS.mode}</button>
+          <button class="btn-mini" onclick="event.stopPropagation(); openInExternalPlayer(${idx})" title="Buka di VLC / MX Player / Player Luar">${ICONS.ext}</button>
+          <button class="btn-mini" onclick="event.stopPropagation(); reloadCam(${idx})" title="Muat Ulang">${ICONS.reload}</button>
+          <button class="btn-mini" id="max-btn-${idx}" onclick="event.stopPropagation(); toggleMaximize(${idx})" title="Perbesar">${ICONS.max}</button>
+        </div>
+      `;
+
+      box.appendChild(labelDiv);
+      box.appendChild(actionsDiv);
+      attachPinchAndPan(box, idx);
+      grid.appendChild(box);
+
+      // Jeda antrean bertahap 180ms agar decoder GPU & jaringan HP tidak bertabrakan di awal
+      staggerTimers[idx] = setTimeout(() => {
+        staggerTimers[idx] = null;
+        loadStream(idx, cam);
+      }, idx * 180);
+    }
+  }
+
+  function setStatus(box, text, actionUrl = null, camTitle = '') {
+    let st = box.querySelector('.status-box');
+    if (!st) {
+      st = document.createElement('div');
+      st.className = 'status-box';
+      box.appendChild(st);
+    }
+    st.innerHTML = '';
+    const span = document.createElement('span');
+    span.textContent = text;
+    st.appendChild(span);
+
+    if (actionUrl) {
+      const btn = document.createElement('a');
+      btn.className = 'ext-player-btn';
+      btn.href = buildExternalIntentUrl(actionUrl, 'auto', camTitle);
+      btn.textContent = 'Buka di VLC / MX Player';
+      btn.onclick = (e) => e.stopPropagation();
+      st.appendChild(btn);
+    }
+  }
+
+  function clearStatus(box) {
+    const st = box.querySelector('.status-box');
+    if (st) st.remove();
+  }
+
+  function buildExternalIntentUrl(rawUrl, packageName = 'auto', title = '') {
+    const isAndroid = /Android/i.test(navigator.userAgent);
+    if (!isAndroid) return rawUrl;
+    const withoutScheme = rawUrl.replace(/^[a-zA-Z]+:\/\//, '');
+    const schemeMatch = rawUrl.match(/^([a-zA-Z]+):\/\//);
+    const scheme = schemeMatch ? schemeMatch[1] : 'http';
+    const pkgPart = (packageName && packageName !== 'auto') ? `package=${packageName};` : '';
+    const titlePart = title ? `S.title=${encodeURIComponent(title)};` : '';
+    return `intent://${withoutScheme}#Intent;scheme=${scheme};${pkgPart}${titlePart}type=video/*;end`;
+  }
+
+  function openInExternalPlayer(idx, packageName = 'auto') {
+    const prof = getActiveProfile();
+    const cam = prof.cams[idx];
+    const url = (cam.url || '').trim();
+    if (!url) {
+      showToast('URL kamera masih kosong');
+      return;
+    }
+    window.location.href = buildExternalIntentUrl(url, packageName, cam.name);
+  }
+
+  function openExternalHub() {
+    if (patrolTimer) togglePatrol();
+    exitMaximize();
+    renderExternalCards();
+    document.getElementById('externalHubModal').classList.add('active');
+  }
+
+  function closeExternalHub() {
+    document.getElementById('externalHubModal').classList.remove('active');
+  }
+
+  function renderExternalCards() {
+    const container = document.getElementById('externalCardsList');
+    const pkg = document.getElementById('targetExtApp').value;
+    const prof = getActiveProfile();
+    container.innerHTML = '';
+
+    let hasItem = false;
+    for (let i = 0; i < prof.gridCount; i++) {
+      const cam = prof.cams[i];
+      if (!cam || !cam.url || !cam.url.trim()) continue;
+      hasItem = true;
+
+      const card = document.createElement('div');
+      card.className = 'ext-card';
+
+      const info = document.createElement('div');
+      info.className = 'ext-card-info';
+      const nameDiv = document.createElement('div');
+      nameDiv.className = 'ext-card-name';
+      nameDiv.textContent = `${i + 1}. ${cam.name || 'CAM ' + (i + 1)}`;
+      const urlDiv = document.createElement('div');
+      urlDiv.className = 'ext-card-url';
+      urlDiv.textContent = cam.url.trim();
+      info.appendChild(nameDiv);
+      info.appendChild(urlDiv);
+
+      const actionBtn = document.createElement('a');
+      actionBtn.className = 'btn btn-blue';
+      actionBtn.style.textDecoration = 'none';
+      actionBtn.style.flexShrink = '0';
+      actionBtn.href = buildExternalIntentUrl(cam.url.trim(), pkg, cam.name);
+      actionBtn.textContent = 'Putar';
+
+      card.appendChild(info);
+      card.appendChild(actionBtn);
+      container.appendChild(card);
+    }
+
+    if (!hasItem) {
+      container.innerHTML = '<div style="font-size:12px; color:#71717a; text-align:center; padding:12px;">Belum ada URL kamera yang diisi pada grup ini.</div>';
+    }
+  }
+
+  function generateM3uContent(allProfiles = false) {
+    let lines = ['#EXTM3U'];
+    const targetProfiles = allProfiles ? appState.profiles : [getActiveProfile()];
+
+    targetProfiles.forEach(prof => {
+      for (let i = 0; i < prof.gridCount; i++) {
+        const cam = prof.cams[i];
+        if (cam && cam.url && cam.url.trim() !== '') {
+          const cleanName = (cam.name || `CAM ${i + 1}`).replace(/,/g, ' ');
+          const groupTitle = prof.name.replace(/"/g, '');
+          lines.push(`#EXTINF:-1 group-title="${groupTitle}",${cleanName}`);
+          lines.push(cam.url.trim());
+        }
+      }
+    });
+    return lines.join('\n');
+  }
+
+  async function exportM3uPlaylist(allProfiles = false) {
+    const content = generateM3uContent(allProfiles);
+    if (content.split('\n').length <= 1) {
+      showToast('Tidak ada URL kamera aktif untuk diekspor');
+      return;
+    }
+
+    const profName = allProfiles ? 'semua-cctv' : getActiveProfile().name.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+    const fileName = `playlist-${profName}.m3u`;
+
+    if (window.showSaveFilePicker) {
+      try {
+        const handle = await window.showSaveFilePicker({
+          suggestedName: fileName,
+          types: [{ description: 'M3U Playlist', accept: { 'audio/x-mpegurl': ['.m3u', '.m3u8'] } }]
+        });
+        const writable = await handle.createWritable();
+        await writable.write(content);
+        await writable.close();
+        showToast(`Playlist "${fileName}" tersimpan! Buka di VLC/MX Player.`);
+        return;
+      } catch (e) {
+        if (e.name === 'AbortError') return;
+      }
+    }
+
+    const blob = new Blob([content], { type: 'audio/x-mpegurl' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast(`File "${fileName}" diunduh! Buka lewat VLC / MX Player / OTT.`);
+  }
+
+  async function copyM3uToClipboard() {
+    const content = generateM3uContent(true);
+    try {
+      await navigator.clipboard.writeText(content);
+      showToast('Seluruh playlist .M3U disalin ke clipboard!');
+    } catch (e) {
+      showToast('Gagal menyalin ke clipboard');
+    }
+  }
+
+  function scheduleReconnect(idx, reason) {
+    if (reconnectTimers[idx]) return;
+    const box = document.getElementById(`box-${idx}`);
+    const dot = document.getElementById(`dot-${idx}`);
+    if (dot) dot.className = 'dot err';
+    if (box) setStatus(box, `${reason} — Menyambung ulang...`);
+
+    reconnectTimers[idx] = setTimeout(() => {
+      reconnectTimers[idx] = null;
+      const prof = getActiveProfile();
+      if (prof && prof.cams[idx]) {
+        loadStream(idx, prof.cams[idx]);
+      }
+    }, 3000);
+  }
+
+  function setupWatchdog(idx, video) {
+    let lastTime = -1;
+    let stuckCount = 0;
+    let blackScreenKickCount = 0;
+
+    watchdogTimers[idx] = setInterval(() => {
+      if (maximizedIdx !== null && maximizedIdx !== idx && appState.pauseBgOnMax) return;
+      if (document.hidden) return;
+
+      // Deteksi & paksa bangun jika layar masih hitam (readyState < 2 atau frame belum digambar)
+      if (video.readyState < 2 && video.buffered && video.buffered.length > 0) {
+        blackScreenKickCount++;
+        const end = video.buffered.end(video.buffered.length - 1);
+        if (end > 0.2) {
+          video.currentTime = Math.max(0, end - 0.5);
+          video.play().catch(() => {});
+        }
+        if (blackScreenKickCount >= 5) {
+          cleanupSlot(idx);
+          scheduleReconnect(idx, 'Decoder tertahan');
+          return;
+        }
+      } else {
+        blackScreenKickCount = 0;
+      }
+
+      if (!video.paused && !video.ended) {
+        if (video.currentTime === lastTime) {
+          stuckCount++;
+          if (stuckCount >= 2 && video.buffered && video.buffered.length > 0) {
+            const end = video.buffered.end(video.buffered.length - 1);
+            if (end > video.currentTime + 0.2) {
+              video.currentTime = Math.max(0, end - 0.5);
+              video.play().catch(() => {});
+            }
+          }
+          if (stuckCount >= 6) {
+            cleanupSlot(idx);
+            scheduleReconnect(idx, 'Koneksi terhenti');
+            return;
+          }
+        } else {
+          stuckCount = 0;
+          lastTime = video.currentTime;
+        }
+
+        const inst = playerInstances[idx];
+        let liveEdge = 0;
+        if (inst && inst.type === 'hls' && inst.player && inst.player.liveSyncPosition) {
+          liveEdge = inst.player.liveSyncPosition;
+        } else if (video.buffered && video.buffered.length > 0) {
+          liveEdge = video.buffered.end(video.buffered.length - 1);
+        }
+
+        if (liveEdge > 0) {
+          const lag = liveEdge - video.currentTime;
+          const maxLag = appState.smoothMode === 'realtime' ? 2.6 : (appState.smoothMode === 'balanced' ? 4.5 : 8.0);
+
+          if (lag > maxLag + 3.0) {
+            video.currentTime = Math.max(0, liveEdge - 0.6);
+            video.playbackRate = 1.0;
+          } else if (lag > maxLag) {
+            if (video.playbackRate !== 1.15) video.playbackRate = 1.15;
+          } else if (lag <= 1.4 && video.playbackRate !== 1.0) {
+            video.playbackRate = 1.0;
+          }
+        }
+      }
+    }, 1800);
+  }
+
+  function getHlsConfig() {
+    const mode = appState.smoothMode || 'realtime';
+    if (mode === 'realtime') {
+      return {
+        enableWorker: true,
+        lowLatencyMode: false, // Mencegah lompat keyframe pertama (penyebab layar hitam)
+        backBufferLength: 0,
+        maxBufferLength: 5,
+        maxMaxBufferLength: 10,
+        liveSyncDurationCount: 2, // Minimal 2 segmen agar I-Frame pertama selalu ter-decode
+        liveMaxLatencyDurationCount: 3,
+        liveDurationInfinity: true,
+        startFragPrefetch: true,
+        highBufferWatchdogPeriod: 1,
+        nudgeOffset: 0.1,
+        nudgeMaxRetry: 12,
+        fragLoadingMaxRetry: 4,
+        manifestLoadingMaxRetry: 3,
+        levelLoadingMaxRetry: 3
+      };
+    }
+    if (mode === 'balanced') {
+      return {
+        enableWorker: true,
+        lowLatencyMode: false,
+        backBufferLength: 4,
+        maxBufferLength: 8,
+        maxMaxBufferLength: 14,
+        liveSyncDurationCount: 2,
+        liveMaxLatencyDurationCount: 4,
+        highBufferWatchdogPeriod: 2,
+        nudgeMaxRetry: 10
+      };
+    }
+    return {
+      enableWorker: true,
+      lowLatencyMode: false,
+      backBufferLength: 8,
+      maxBufferLength: 16,
+      maxMaxBufferLength: 24,
+      liveSyncDurationCount: 3,
+      liveMaxLatencyDurationCount: 6,
+      highBufferWatchdogPeriod: 2,
+      nudgeMaxRetry: 12
+    };
+  }
+
+  function bindVideoMetadataAndFirstFrame(idx, cam, video, box, dot) {
+    const handleMeta = () => {
+      if (video.videoHeight) {
+        nativeHeights[idx] = video.videoHeight;
+        updateResBadgeDisplay(idx);
+        applyClientRenderDownscale(idx, cam.targetRes || 'source');
+      }
+    };
+
+    video.onloadedmetadata = handleMeta;
+    video.onresize = handleMeta;
+
+    // Paksa render frame pertama begitu data video masuk agar tidak layar hitam
+    video.onloadeddata = () => {
+      handleMeta();
+      if (video.paused) video.play().catch(() => {});
+    };
+
+    video.onplaying = () => {
+      clearStatus(box);
+      dot.className = 'dot live';
+      handleMeta();
+      jumpVideoToLiveEdge(video, playerInstances[idx]);
+    };
+  }
+
+  function startNativeVideo(idx, cam, box, dot) {
+    const hasCustomAudio = Boolean((cam.audioUrl || '').trim());
+    const modeBadge = document.getElementById(`mode-badge-${idx}`);
+    if (modeBadge) {
+      modeBadge.textContent = 'NATIVE';
+      modeBadge.style.display = 'inline-block';
+    }
+    setStatus(box, 'Menghubungkan (NATIVE)...');
+
+    const video = document.createElement('video');
+    video.muted = hasCustomAudio ? true : (unmutedIdx !== idx);
+    video.autoplay = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.disablePictureInPicture = true;
+    box.appendChild(video);
+    applyMediaTransform(idx);
+
+    bindVideoMetadataAndFirstFrame(idx, cam, video, box, dot);
+
+    video.src = cam.url.trim();
+    video.onerror = () => {
+      cleanupSlot(idx);
+      scheduleReconnect(idx, 'Gagal Memuat Stream');
+    };
+    video.play().catch(() => {});
+    setupWatchdog(idx, video);
+  }
+
+  function loadStream(idx, cam) {
+    const box = document.getElementById(`box-${idx}`);
+    const dot = document.getElementById(`dot-${idx}`);
+    const resWrap = document.getElementById(`res-wrap-${idx}`);
+    const modeBadge = document.getElementById(`mode-badge-${idx}`);
+    const audioBadge = document.getElementById(`audio-badge-${idx}`);
+    if (!box) return;
+
+    cleanupSlot(idx);
+    resetZoom(idx);
+    clearStatus(box);
+    if (resWrap) resWrap.style.display = 'none';
+    if (modeBadge) modeBadge.style.display = 'none';
+
+    const url = (cam.url || '').trim();
+    const audioUrl = (cam.audioUrl || '').trim();
+    const hasCustomAudio = Boolean(audioUrl);
+
+    if (audioBadge) {
+      audioBadge.style.display = hasCustomAudio ? 'inline-block' : 'none';
+    }
+
+    if (!url) {
+      setStatus(box, 'Slot Kosong');
+      dot.className = 'dot';
+      return;
+    }
+
+    if (hasCustomAudio) {
+      setupSeparateAudio(idx, audioUrl, box);
+    }
+
+    const effectiveMode = resolveEffectiveMode(url, cam.mode || 'auto');
+    if (modeBadge) {
+      modeBadge.textContent = effectiveMode === 'external_only' ? 'RTSP/EXT' : effectiveMode;
+      modeBadge.style.display = 'inline-block';
+    }
+
+    if (effectiveMode === 'external_only') {
+      dot.className = 'dot wait';
+      setStatus(box, 'Protokol RTSP/RTMP memerlukan aplikasi pemutar eksternal:', url, cam.name);
+      return;
+    }
+
+    dot.className = 'dot wait';
+
+    if (effectiveMode === 'youtube') {
+      const ytId = extractYouTubeId(url);
+      const iframe = document.createElement('iframe');
+      iframe.src = `https://www.youtube.com/embed/${ytId}?autoplay=1&mute=1&controls=0&rel=0`;
+      iframe.allow = "autoplay; encrypted-media";
+      box.appendChild(iframe);
+      dot.className = 'dot live';
+      return;
+    }
+
+    if (effectiveMode === 'iframe') {
+      const iframe = document.createElement('iframe');
+      iframe.src = url;
+      iframe.allow = "autoplay; encrypted-media";
+      box.appendChild(iframe);
+      dot.className = 'dot live';
+      return;
+    }
+
+    if (effectiveMode === 'mjpeg') {
+      setStatus(box, 'Memuat MJPEG...');
+      const img = document.createElement('img');
+      img.className = 'mjpeg-view';
+      box.appendChild(img);
+      applyMediaTransform(idx);
+
+      const isStaticSnapshot = /\.(jpg|jpeg|png)(\?|$)/i.test(url);
+      const updateImg = () => {
+        const sep = url.includes('?') ? '&' : '?';
+        img.src = isStaticSnapshot ? `${url}${sep}_t=${Date.now()}` : url;
+      };
+
+      img.onload = () => {
+        clearStatus(box);
+        dot.className = 'dot live';
+        if (img.naturalHeight) {
+          nativeHeights[idx] = img.naturalHeight;
+          updateResBadgeDisplay(idx);
+        }
+      };
+      img.onerror = () => {
+        scheduleReconnect(idx, 'Gagal MJPEG');
+      };
+
+      updateImg();
+      if (isStaticSnapshot) {
+        const timer = setInterval(() => {
+          if (maximizedIdx !== null && maximizedIdx !== idx && appState.pauseBgOnMax) return;
+          updateImg();
+        }, 1000);
+        playerInstances[idx] = { type: 'mjpeg', timer };
+      }
+      return;
+    }
+
+    if (effectiveMode === 'native') {
+      startNativeVideo(idx, cam, box, dot);
+      return;
+    }
+
+    setStatus(box, `Menghubungkan (${effectiveMode.toUpperCase()})...`);
+    const video = document.createElement('video');
+    video.muted = hasCustomAudio ? true : (unmutedIdx !== idx);
+    video.autoplay = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    video.disablePictureInPicture = true;
+    box.appendChild(video);
+    applyMediaTransform(idx);
+
+    bindVideoMetadataAndFirstFrame(idx, cam, video, box, dot);
+
+    if (effectiveMode === 'flv') {
+      if (typeof mpegts !== 'undefined' && mpegts.getFeatureList().mseLivePlayback) {
+        const isTs = /\.ts(\?|$)/i.test(url);
+        const player = mpegts.createPlayer({
+          type: isTs ? 'mpegts' : 'flv',
+          isLive: true,
+          url: url
+        }, {
+          enableWorker: true,
+          enableStashBuffer: false,
+          stashInitialSize: 64,
+          liveBufferLatencyChasing: true,
+          liveBufferLatencyMaxLatency: 1.5,
+          liveBufferLatencyMinRemain: 0.3
+        });
+        player.attachMediaElement(video);
+        player.load();
+        player.play().catch(() => {});
+        player.on(mpegts.Events.ERROR, () => {
+          cleanupSlot(idx);
+          scheduleReconnect(idx, 'Gagal FLV/TS');
+        });
+        playerInstances[idx] = { type: 'flv', player };
+        setupWatchdog(idx, video);
+      } else {
+        dot.className = 'dot err';
+        setStatus(box, 'Browser tidak mendukung MSE untuk FLV/TS');
+      }
+      return;
+    }
+
+    if (effectiveMode === 'dash') {
+      if (typeof dashjs !== 'undefined') {
+        const player = dashjs.MediaPlayer().create();
+        player.updateSettings({
+          streaming: {
+            delay: { liveDelay: 1.5 },
+            liveCatchup: { enabled: true, maxDrift: 2, playbackRate: { min: -0.05, max: 0.15 } }
+          }
+        });
+        player.initialize(video, url, true);
+        player.on(dashjs.MediaPlayer.events.ERROR, () => {
+          cleanupSlot(idx);
+          scheduleReconnect(idx, 'Gagal DASH');
+        });
+        playerInstances[idx] = { type: 'dash', player };
+        setupWatchdog(idx, video);
+      } else {
+        dot.className = 'dot err';
+        setStatus(box, 'DASH player gagal dimuat');
+      }
+      return;
+    }
+
+    if (typeof Hls !== 'undefined' && Hls.isSupported()) {
+      const hls = new Hls(getHlsConfig());
+      hls.loadSource(url);
+      hls.attachMedia(video);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        applyHlsLevelCap(hls, cam.targetRes || 'source');
+        video.play().catch(() => {});
+      });
+      hls.on(Hls.Events.LEVEL_SWITCHED, (event, data) => {
+        const lvl = hls.levels[data.level];
+        if (lvl && lvl.height) {
+          nativeHeights[idx] = lvl.height;
+          updateResBadgeDisplay(idx);
+        }
+      });
+      hls.on(Hls.Events.ERROR, (event, data) => {
+        if (data.fatal) {
+          if (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR && (!data.response || data.response.code === 0) && (!cam.mode || cam.mode === 'auto')) {
+            cleanupSlot(idx);
+            startNativeVideo(idx, cam, box, dot);
+            return;
+          }
+
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            hls.startLoad();
+          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+          } else {
+            cleanupSlot(idx);
+            scheduleReconnect(idx, 'Stream Terputus');
+          }
+        }
+      });
+      playerInstances[idx] = { type: 'hls', player: hls };
+      setupWatchdog(idx, video);
+    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      cleanupSlot(idx);
+      startNativeVideo(idx, cam, box, dot);
+    } else {
+      dot.className = 'dot err';
+      setStatus(box, 'Format stream tidak didukung browser');
+    }
+  }
+
+  function reloadCam(idx) {
+    const prof = getActiveProfile();
+    loadStream(idx, prof.cams[idx]);
+    showToast(`Memuat ulang ${prof.cams[idx].name}`);
+  }
+
+  function switchModeQuick(idx) {
+    const prof = getActiveProfile();
+    const order = PLAYER_MODES.map(m => m.value);
+    const curr = prof.cams[idx].mode || 'auto';
+    const next = order[(order.indexOf(curr) + 1) % order.length];
+    prof.cams[idx].mode = next;
+    saveAppState();
+    loadStream(idx, prof.cams[idx]);
+    const labelObj = PLAYER_MODES.find(m => m.value === next);
+    showToast(`${prof.cams[idx].name}: ${labelObj ? labelObj.label : next}`);
+  }
+
+  function toggleAudio(idx) {
+    const prof = getActiveProfile();
+    const targetVideo = document.querySelector(`#box-${idx} video`);
+    const targetAudio = document.querySelector(`#box-${idx} audio`);
+
+    if (!targetVideo && !targetAudio) {
+      showToast('Kontrol audio hanya untuk stream video/audio langsung');
+      return;
+    }
+
+    if (unmutedIdx === idx) {
+      if (targetVideo) targetVideo.muted = true;
+      if (targetAudio) targetAudio.muted = true;
+      unmutedIdx = null;
+    } else {
+      unmutedIdx = idx;
+      for (let i = 0; i < prof.gridCount; i++) {
+        const v = document.querySelector(`#box-${i} video`);
+        const a = document.querySelector(`#box-${i} audio`);
+        const hasSepAudio = Boolean(a);
+
+        if (i === idx) {
+          if (hasSepAudio) {
+            if (v) v.muted = true;
+            a.muted = false;
+            jumpVideoToLiveEdge(a, audioInstances[i]);
+            a.play().catch(() => {});
+          } else {
+            if (v) {
+              v.muted = false;
+              v.play().catch(() => {});
+            }
+          }
+        } else {
+          if (v) v.muted = true;
+          if (a) a.muted = true;
+        }
+      }
+      const modeInfo = targetAudio ? ' (Audio Terpisah)' : '';
+      showToast(`Audio aktif: ${prof.cams[idx].name}${modeInfo}`);
+    }
+
+    for (let i = 0; i < prof.gridCount; i++) {
+      const btn = document.getElementById(`audio-btn-${i}`);
+      if (btn) {
+        const isOn = (unmutedIdx === i);
+        btn.innerHTML = isOn ? ICONS.unmuted : ICONS.muted;
+        btn.classList.toggle('active-audio', isOn);
+      }
+    }
+  }
+
+  function takeSnapshot(idx) {
+    const prof = getActiveProfile();
+    const video = document.querySelector(`#box-${idx} video`);
+    const img = document.querySelector(`#box-${idx} img.mjpeg-view`);
+    const sourceEl = video || img;
+
+    if (!sourceEl || (video && video.readyState < 2)) {
+      showToast('Media belum siap atau mode Web Iframe tidak mendukung snapshot');
+      return;
+    }
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = video ? (video.videoWidth || 1280) : (img.naturalWidth || 1280);
+      canvas.height = video ? (video.videoHeight || 720) : (img.naturalHeight || 720);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(sourceEl, 0, 0, canvas.width, canvas.height);
+
+      const now = new Date();
+      const stamp = `${prof.cams[idx].name} • ${now.toLocaleDateString('id-ID')} ${now.toLocaleTimeString('id-ID')}`;
+      const fontSize = Math.max(14, Math.round(canvas.height * 0.028));
+      ctx.font = `bold ${fontSize}px sans-serif`;
+      const textWidth = ctx.measureText(stamp).width;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+      ctx.fillRect(12, canvas.height - fontSize - 22, textWidth + 20, fontSize + 14);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(stamp, 22, canvas.height - 14);
+
+      const link = document.createElement('a');
+      const safeName = (prof.cams[idx].name || 'CCTV').replace(/[^a-z0-9_-]/gi, '_');
+      link.download = `${safeName}_${Date.now()}.png`;
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+      showToast(`Snapshot ${prof.cams[idx].name} tersimpan!`);
+    } catch (e) {
+      showToast('Gagal snapshot: Server stream memblokir akses gambar (CORS)');
+    }
+  }
+
+  function startSwap(idx) {
+    const prof = getActiveProfile();
+    if (swapSourceIdx === null) {
+      swapSourceIdx = idx;
+      document.getElementById(`box-${idx}`).classList.add('swap-source');
+      showToast(`Klik ikon tukar pada kotak tujuan (${prof.cams[idx].name})`);
+    } else if (swapSourceIdx === idx) {
+      document.getElementById(`box-${idx}`).classList.remove('swap-source');
+      swapSourceIdx = null;
+      showToast('Tukar posisi dibatalkan');
+    } else {
+      const temp = prof.cams[swapSourceIdx];
+      prof.cams[swapSourceIdx] = prof.cams[idx];
+      prof.cams[idx] = temp;
+      saveAppState();
+      initGrid();
+      showToast('Posisi kamera berhasil ditukar');
+    }
+  }
+
+  function toggleMaximize(idx) {
+    if (maximizedIdx === idx) {
+      exitMaximize();
+    } else {
+      enterMaximize(idx);
+    }
+  }
+
+  function enterMaximize(idx) {
+    const prof = getActiveProfile();
+    if (maximizedIdx !== null) {
+      const prevBox = document.getElementById(`box-${maximizedIdx}`);
+      const prevBtn = document.getElementById(`max-btn-${maximizedIdx}`);
+      if (prevBox) prevBox.classList.remove('maximized');
+      if (prevBtn) prevBtn.innerHTML = ICONS.max;
+    }
+
+    maximizedIdx = idx;
+    const box = document.getElementById(`box-${idx}`);
+    const btn = document.getElementById(`max-btn-${idx}`);
+    if (box) box.classList.add('maximized');
+    if (btn) btn.innerHTML = ICONS.min;
+
+    const activeVideo = document.querySelector(`#box-${idx} video`);
+    if (activeVideo) {
+      jumpVideoToLiveEdge(activeVideo, playerInstances[idx]);
+      if (activeVideo.paused) activeVideo.play().catch(() => {});
+    }
+
+    if (appState.pauseBgOnMax) {
+      for (let i = 0; i < prof.gridCount; i++) {
+        if (i !== idx) {
+          const v = document.querySelector(`#box-${i} video`);
+          if (v && !v.paused) v.pause();
+        }
+      }
+    }
+  }
+
+  function exitMaximize() {
+    if (maximizedIdx === null) return;
+    const prof = getActiveProfile();
+    const box = document.getElementById(`box-${maximizedIdx}`);
+    const btn = document.getElementById(`max-btn-${maximizedIdx}`);
+    if (box) box.classList.remove('maximized');
+    if (btn) btn.innerHTML = ICONS.max;
+    maximizedIdx = null;
+
+    for (let i = 0; i < prof.gridCount; i++) {
+      const v = document.querySelector(`#box-${i} video`);
+      if (v) {
+        jumpVideoToLiveEdge(v, playerInstances[i]);
+        if (v.paused) v.play().catch(() => {});
+      }
+    }
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (document.getElementById('externalHubModal').classList.contains('active')) {
+        closeExternalHub();
+      } else if (document.getElementById('settingsModal').classList.contains('active')) {
+        closeSettings();
+      } else if (maximizedIdx !== null) {
+        if (patrolTimer) togglePatrol();
+        exitMaximize();
+      }
+    }
+  });
+
+  function togglePatrol() {
+    const btn = document.getElementById('btnPatrol');
+    const badge = document.getElementById('patrolBadge');
+
+    if (patrolTimer) {
+      clearInterval(patrolTimer);
+      patrolTimer = null;
+      patrolCursor = -1;
+      btn.classList.remove('active');
+      btn.innerHTML = ICONS.play;
+      badge.classList.remove('active');
+      exitMaximize();
+      showToast('Mode Patroli dihentikan');
+      return;
+    }
+
+    const prof = getActiveProfile();
+    const validIndices = [];
+    for (let i = 0; i < prof.gridCount; i++) {
+      if (prof.cams[i] && prof.cams[i].url.trim() !== '') validIndices.push(i);
+    }
+
+    if (validIndices.length === 0) {
+      showToast('Isi minimal 1 URL kamera untuk Mode Patroli');
+      return;
+    }
+
+    btn.classList.add('active');
+    btn.innerHTML = ICONS.pause;
+    badge.classList.add('active');
+
+    const stepPatrol = () => {
+      patrolCursor = (patrolCursor + 1) % validIndices.length;
+      const targetIdx = validIndices[patrolCursor];
+      enterMaximize(targetIdx);
+      badge.textContent = `PATROL: ${prof.cams[targetIdx].name}`;
+    };
+
+    stepPatrol();
+    const sec = Math.max(3, parseInt(appState.patrolInterval, 10) || 10);
+    patrolTimer = setInterval(stepPatrol, sec * 1000);
+    showToast(`Patroli aktif (ganti tiap ${sec} detik)`);
+  }
+
+  let editingProfileId = null;
+
+  function renderModalProfileSelect() {
+    const sel = document.getElementById('modalProfileSelect');
+    sel.innerHTML = '';
+    appState.profiles.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.name;
+      if (p.id === editingProfileId) opt.selected = true;
+      sel.appendChild(opt);
+    });
+  }
+
+  function syncInputsToEditingProfile() {
+    const prof = appState.profiles.find(p => p.id === editingProfileId);
+    if (!prof) return;
+    const groups = document.querySelectorAll('#inputsContainer .channel-item');
+    groups.forEach((_, idx) => {
+      const n = document.getElementById(`name-${idx}`);
+      const u = document.getElementById(`url-${idx}`);
+      const a = document.getElementById(`audio-url-${idx}`);
+      const m = document.getElementById(`mode-${idx}`);
+      if (n && u && m) {
+        prof.cams[idx].name = n.value.trim() || `CAM ${idx + 1}`;
+        prof.cams[idx].url = u.value.trim();
+        prof.cams[idx].audioUrl = a ? a.value.trim() : '';
+        prof.cams[idx].mode = m.value;
+      }
+    });
+    prof.gridCount = parseInt(document.getElementById('gridCountSelect').value, 10);
+  }
+
+  function changeModalProfile() {
+    syncInputsToEditingProfile();
+    editingProfileId = document.getElementById('modalProfileSelect').value;
+    const prof = appState.profiles.find(p => p.id === editingProfileId);
+    document.getElementById('gridCountSelect').value = prof.gridCount;
+    renderInputs(prof);
+  }
+
+  function createNewProfile() {
+    const name = prompt('Nama Grup / Profil Kamera baru:', `Grup ${appState.profiles.length + 1}`);
+    if (!name || !name.trim()) return;
+    syncInputsToEditingProfile();
+    const newId = 'prof_' + Date.now();
+    const emptyCams = [];
+    for (let i = 0; i < 16; i++) emptyCams.push({ name: `CAM ${i + 1}`, url: "", audioUrl: "", mode: "auto", targetRes: "source" });
+    appState.profiles.push({ id: newId, name: name.trim(), gridCount: 6, cams: emptyCams });
+    editingProfileId = newId;
+    renderModalProfileSelect();
+    document.getElementById('gridCountSelect').value = 6;
+    renderInputs(appState.profiles.find(p => p.id === newId));
+  }
+
+  function renameCurrentProfile() {
+    const prof = appState.profiles.find(p => p.id === editingProfileId);
+    if (!prof) return;
+    const newName = prompt('Ubah nama grup:', prof.name);
+    if (newName && newName.trim()) {
+      prof.name = newName.trim();
+      renderModalProfileSelect();
+    }
+  }
+
+  function deleteCurrentProfile() {
+    if (appState.profiles.length <= 1) {
+      alert('Minimal harus ada 1 grup profil.');
+      return;
+    }
+    const prof = appState.profiles.find(p => p.id === editingProfileId);
+    if (!confirm(`Hapus grup "${prof.name}"?`)) return;
+    appState.profiles = appState.profiles.filter(p => p.id !== editingProfileId);
+    editingProfileId = appState.profiles[0].id;
+    renderModalProfileSelect();
+    const nextProf = appState.profiles[0];
+    document.getElementById('gridCountSelect').value = nextProf.gridCount;
+    renderInputs(nextProf);
+  }
+
+  function changeGridSelection() {
+    syncInputsToEditingProfile();
+    const prof = appState.profiles.find(p => p.id === editingProfileId);
+    renderInputs(prof);
+  }
+
+  function showSeparateAudioInput(idx) {
+    const btn = document.getElementById(`add-audio-btn-${idx}`);
+    const row = document.getElementById(`audio-row-${idx}`);
+    const inp = document.getElementById(`audio-url-${idx}`);
+    if (btn) btn.style.display = 'none';
+    if (row) row.style.display = 'flex';
+    if (inp) inp.focus();
+  }
+
+  function removeSeparateAudioInput(idx) {
+    const btn = document.getElementById(`add-audio-btn-${idx}`);
+    const row = document.getElementById(`audio-row-${idx}`);
+    const inp = document.getElementById(`audio-url-${idx}`);
+    if (inp) inp.value = '';
+    if (row) row.style.display = 'none';
+    if (btn) btn.style.display = 'inline-flex';
+  }
+
+  function renderInputs(prof) {
+    const container = document.getElementById('inputsContainer');
+    container.innerHTML = '';
+    for (let idx = 0; idx < prof.gridCount; idx++) {
+      const cam = prof.cams[idx];
+      const hasAudio = Boolean((cam.audioUrl || '').trim());
+
+      const item = document.createElement('div');
+      item.className = 'channel-item';
+
+      const top = document.createElement('div');
+      top.className = 'channel-top';
+      top.innerHTML = `<span>Channel #${idx + 1}</span><button type="button" class="btn-mini" style="width:auto;padding:0 6px;font-size:10px;" onclick="clearSlotInput(${idx})">Kosongkan</button>`;
+
+      const fields = document.createElement('div');
+      fields.className = 'channel-fields';
+
+      const nameInp = document.createElement('input');
+      nameInp.type = 'text';
+      nameInp.id = `name-${idx}`;
+      nameInp.placeholder = 'Nama Kamera';
+      nameInp.value = cam.name;
+
+      const urlInp = document.createElement('input');
+      urlInp.type = 'text';
+      urlInp.className = 'url-input';
+      urlInp.id = `url-${idx}`;
+      urlInp.placeholder = 'URL Video (.m3u8, .flv, .ts, .mpd, .mp4, MJPEG, YouTube, RTSP)';
+      urlInp.value = cam.url;
+
+      const audioExtraWrap = document.createElement('div');
+      audioExtraWrap.className = 'audio-extra-wrap';
+      audioExtraWrap.style.gridColumn = '1 / -1';
+
+      const addAudioBtn = document.createElement('button');
+      addAudioBtn.type = 'button';
+      addAudioBtn.className = 'btn-add-audio';
+      addAudioBtn.id = `add-audio-btn-${idx}`;
+      addAudioBtn.textContent = '( + ) Tambahkan audio';
+      addAudioBtn.style.display = hasAudio ? 'none' : 'inline-flex';
+      addAudioBtn.onclick = () => showSeparateAudioInput(idx);
+
+      const audioRow = document.createElement('div');
+      audioRow.className = 'audio-input-row';
+      audioRow.id = `audio-row-${idx}`;
+      audioRow.style.display = hasAudio ? 'flex' : 'none';
+
+      const audioInp = document.createElement('input');
+      audioInp.type = 'text';
+      audioInp.id = `audio-url-${idx}`;
+      audioInp.placeholder = 'URL Audio Terpisah (.m3u8, .mp3, .aac, .mp4)';
+      audioInp.value = cam.audioUrl || '';
+
+      const removeAudioBtn = document.createElement('button');
+      removeAudioBtn.type = 'button';
+      removeAudioBtn.className = 'btn-remove-audio';
+      removeAudioBtn.textContent = 'Hapus Audio';
+      removeAudioBtn.title = 'Kembali ke deteksi audio otomatis dari video utama';
+      removeAudioBtn.onclick = () => removeSeparateAudioInput(idx);
+
+      audioRow.appendChild(audioInp);
+      audioRow.appendChild(removeAudioBtn);
+      audioExtraWrap.appendChild(addAudioBtn);
+      audioExtraWrap.appendChild(audioRow);
+
+      const modeSel = document.createElement('select');
+      modeSel.id = `mode-${idx}`;
+      PLAYER_MODES.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = m.value;
+        opt.textContent = m.label;
+        modeSel.appendChild(opt);
+      });
+      modeSel.value = cam.mode || 'auto';
+
+      fields.appendChild(nameInp);
+      fields.appendChild(urlInp);
+      fields.appendChild(audioExtraWrap);
+      fields.appendChild(modeSel);
+
+      item.appendChild(top);
+      item.appendChild(fields);
+      container.appendChild(item);
+    }
+  }
+
+  function clearSlotInput(idx) {
+    document.getElementById(`name-${idx}`).value = `CAM ${idx + 1}`;
+    document.getElementById(`url-${idx}`).value = '';
+    document.getElementById(`mode-${idx}`).value = 'auto';
+    removeSeparateAudioInput(idx);
+  }
+
+  function openSettings() {
+    if (patrolTimer) togglePatrol();
+    exitMaximize();
+    editingProfileId = appState.activeProfileId;
+    const prof = getActiveProfile();
+    renderModalProfileSelect();
+    document.getElementById('gridCountSelect').value = prof.gridCount;
+    document.getElementById('streamSmoothSelect').value = appState.smoothMode || 'realtime';
+    document.getElementById('patrolIntervalSelect').value = appState.patrolInterval || 10;
+    document.getElementById('pauseBgCheck').checked = appState.pauseBgOnMax !== false;
+    document.getElementById('fileNameInput').value = localStorage.getItem('cctv_saved_filename') || 'cctv-universal-backup';
+    renderInputs(prof);
+    document.getElementById('settingsModal').classList.add('active');
+  }
+
+  function closeSettings() {
+    document.getElementById('settingsModal').classList.remove('active');
+  }
+
+  function saveSettings() {
+    syncInputsToEditingProfile();
+    appState.activeProfileId = editingProfileId;
+    appState.smoothMode = document.getElementById('streamSmoothSelect').value || 'realtime';
+    appState.patrolInterval = parseInt(document.getElementById('patrolIntervalSelect').value, 10) || 10;
+    appState.pauseBgOnMax = document.getElementById('pauseBgCheck').checked;
+    saveAppState();
+    closeSettings();
+    initGrid();
+    showToast('Pengaturan disimpan!');
+  }
+
+  function toggleM3uDrawer() {
+    document.getElementById('m3uDrawer').classList.toggle('open');
+  }
+
+  function importM3uFile(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      document.getElementById('m3uTextInput').value = e.target.result;
+      parseM3uAndApply();
+    };
+    reader.readAsText(file);
+    event.target.value = '';
+  }
+
+  function parseM3uAndApply() {
+    const raw = document.getElementById('m3uTextInput').value.trim();
+    if (!raw) {
+      alert('Tempel teks playlist M3U atau unggah file .m3u terlebih dahulu.');
+      return;
+    }
+
+    const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const parsed = [];
+    let pendingName = '';
+
+    for (const line of lines) {
+      if (line.startsWith('#EXTINF:')) {
+        const commaIdx = line.lastIndexOf(',');
+        pendingName = commaIdx !== -1 ? line.substring(commaIdx + 1).trim() : '';
+      } else if (!line.startsWith('#')) {
+        parsed.push({
+          name: pendingName || `CH ${parsed.length + 1}`,
+          url: line,
+          audioUrl: '',
+          mode: document.getElementById('m3uModeDefault').value,
+          targetRes: 'source'
+        });
+        pendingName = '';
+      }
+    }
+
+    if (parsed.length === 0) {
+      alert('Tidak ditemukan tautan stream valid di dalam teks M3U.');
+      return;
+    }
+
+    const prof = appState.profiles.find(p => p.id === editingProfileId);
+    const limit = Math.min(16, parsed.length);
+    for (let i = 0; i < limit; i++) {
+      prof.cams[i] = parsed[i];
+    }
+
+    if (limit > prof.gridCount) {
+      const options = [1, 4, 6, 8, 9, 10, 12, 16];
+      prof.gridCount = options.find(o => o >= limit) || 16;
+      document.getElementById('gridCountSelect').value = prof.gridCount;
+    }
+
+    renderInputs(prof);
+    document.getElementById('m3uDrawer').classList.remove('open');
+    showToast(`${limit} channel M3U berhasil dimasukkan!`);
+  }
+
+  async function exportConfigFile() {
+    syncInputsToEditingProfile();
+    appState.smoothMode = document.getElementById('streamSmoothSelect').value || 'realtime';
+    appState.patrolInterval = parseInt(document.getElementById('patrolIntervalSelect').value, 10) || 10;
+    appState.pauseBgOnMax = document.getElementById('pauseBgCheck').checked;
+    saveAppState();
+
+    let baseName = document.getElementById('fileNameInput').value.trim() || 'cctv-universal-backup';
+    baseName = baseName.replace(/\.json$/i, '');
+    localStorage.setItem('cctv_saved_filename', baseName);
+    const fullName = `${baseName}.json`;
+    const content = JSON.stringify(appState, null, 2);
+
+    if (window.showSaveFilePicker) {
+      try {
+        const handle = await window.showSaveFilePicker({
+          suggestedName: fullName,
+          types: [{ description: 'JSON Config', accept: { 'application/json': ['.json'] } }]
+        });
+        const writable = await handle.createWritable();
+        await writable.write(content);
+        await writable.close();
+        showToast(`Tersimpan ke "${fullName}"`);
+        return;
+      } catch (e) {
+        if (e.name === 'AbortError') return;
+      }
+    }
+
+    const blob = new Blob([content], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fullName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  function importConfigFile(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      try {
+        const data = JSON.parse(e.target.result);
+        if (data.profiles && Array.isArray(data.profiles)) {
+          appState = data;
+          if (!appState.smoothMode) appState.smoothMode = 'realtime';
+          editingProfileId = appState.activeProfileId;
+        } else if (data.cams && Array.isArray(data.cams)) {
+          const newId = 'prof_' + Date.now();
+          while (data.cams.length < 16) data.cams.push({ name: `CAM ${data.cams.length + 1}`, url: "", audioUrl: "", mode: "auto", targetRes: "source" });
+          appState.profiles.push({
+            id: newId,
+            name: file.name.replace(/\.json$/i, ''),
+            gridCount: data.gridCount || 6,
+            cams: data.cams
+          });
+          editingProfileId = newId;
+          appState.activeProfileId = newId;
+        } else {
+          alert('Format file JSON tidak dikenali.');
+          return;
+        }
+
+        const baseName = file.name.replace(/\.json$/i, '');
+        localStorage.setItem('cctv_saved_filename', baseName);
+        saveAppState();
+
+        const prof = getActiveProfile();
+        document.getElementById('fileNameInput').value = baseName;
+        renderModalProfileSelect();
+        document.getElementById('gridCountSelect').value = prof.gridCount;
+        document.getElementById('streamSmoothSelect').value = appState.smoothMode || 'realtime';
+        renderInputs(prof);
+        initGrid();
+        showToast(`Konfigurasi "${file.name}" dimuat!`);
+      } catch (err) {
+        alert('File JSON rusak atau tidak valid.');
+      }
+      event.target.value = '';
+    };
+    reader.readAsText(file);
+  }
+
+  startClock();
+  requestWakeLock();
+  initGrid();
+</script>
+</body>
+</html>
