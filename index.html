@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>CCTV Monitor Multi-Grid Universal Pro (True Real-Time)</title>
+<title>CCTV Monitor Multi-Grid Universal Pro (True Real-Time + go2rtc WS)</title>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
 <script src="https://cdn.jsdelivr.net/npm/mpegts.js@latest/dist/mpegts.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dashjs@latest/dist/dash.all.min.js"></script>
@@ -702,7 +702,7 @@
     text-overflow: ellipsis;
   }
 
-  /* Wadah Iframe Pancingan Cookie Latar Belakang */
+  /* Wadah Iframe Pancingan Cookie & Sesi Latar Belakang */
   #cookieWarmupPool {
     position: fixed;
     width: 2px;
@@ -718,7 +718,7 @@
 </head>
 <body>
 
-<!-- Wadah Pancingan Cookie Otomatis -->
+<!-- Wadah Pancingan Sesi & Cookie Dinamis -->
 <div id="cookieWarmupPool"></div>
 
 <!-- Top Header Bar -->
@@ -882,13 +882,14 @@
         </div>
 
         <div class="m3u-drawer" id="m3uDrawer">
-          <textarea id="m3uTextInput" placeholder="Tempel isi playlist #EXTM3U di sini, atau klik tombol Unggah File .M3U di bawah...&#10;Mendukung .m3u8, .flv, .ts, .mpd, .mp4, MJPEG, YouTube, RTSP, dll."></textarea>
+          <textarea id="m3uTextInput" placeholder="Tempel isi playlist #EXTM3U di sini, atau klik tombol Unggah File .M3U di bawah...&#10;Mendukung .m3u8, wss:// (go2rtc), .flv, .ts, .mpd, .mp4, MJPEG, YouTube, RTSP, dll."></textarea>
           <div class="flex-row" style="justify-content:space-between;">
             <button class="btn btn-cancel" onclick="document.getElementById('m3uFileImporter').click()">Unggah File .M3U / .M3U8</button>
             <div class="flex-row">
               <select id="m3uModeDefault">
                 <option value="auto">Player: Auto (Smart)</option>
                 <option value="hls">Player: HLS.js (Real-Time)</option>
+                <option value="go2rtc">Player: go2rtc (WS/MSE)</option>
                 <option value="native">Player: Native</option>
                 <option value="flv">Player: FLV / TS</option>
               </select>
@@ -915,6 +916,7 @@
   const PLAYER_MODES = [
     { value: 'auto', label: 'Auto (Smart)' },
     { value: 'hls', label: 'HLS.js (Real-Time)' },
+    { value: 'go2rtc', label: 'go2rtc (WS/MSE)' },
     { value: 'native', label: 'Native (HP/MP4)' },
     { value: 'flv', label: 'FLV / TS (NVR)' },
     { value: 'dash', label: 'DASH (.mpd)' },
@@ -948,37 +950,111 @@
     pause: `<svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>`
   };
 
-  // Daftar domain yang butuh pancingan cookie sesi otomatis
-  const COOKIE_REQUIRED_HOSTS = ['live.banyuwangikab.go.id'];
-  const warmedOrigins = new Set();
+  // =========================================================================
+  // SMART UNIVERSAL SESSION & COOKIE AUTO-DETECTOR
+  // Mendeteksi otomatis kebutuhan sesi/cookie/token dari struktur link & origin
+  // =========================================================================
+  const warmedOrigins = new Map(); // origin -> timestamp terakhir dipancing
+  const autoCredentialOrigins = new Set(); // origin yang terdeteksi butuh withCredentials
 
-  function requiresSessionCookie(url) {
+  function analyzeStreamSessionNeeds(rawUrl) {
+    const info = {
+      origin: '',
+      httpOrigin: '',
+      isWebSocket: false,
+      needsWarmup: false,
+      useCredentials: false,
+      warmupTarget: ''
+    };
+    if (!rawUrl) return info;
+
     try {
-      const host = new URL(url).hostname;
-      return COOKIE_REQUIRED_HOSTS.some(h => host === h || host.endsWith('.' + h));
-    } catch (e) {
-      return false;
-    }
+      const u = new URL(rawUrl);
+      info.origin = u.origin;
+      info.isWebSocket = (u.protocol === 'ws:' || u.protocol === 'wss:');
+
+      if (info.isWebSocket) {
+        const httpProto = u.protocol === 'wss:' ? 'https:' : 'http:';
+        info.httpOrigin = `${httpProto}//${u.host}`;
+      } else if (u.protocol === 'http:' || u.protocol === 'https:') {
+        info.httpOrigin = u.origin;
+      }
+
+      if (!info.httpOrigin) return info;
+
+      const isCrossOrigin = (info.httpOrigin !== window.location.origin);
+      const isDirectStream = /\.(m3u8|mp4|flv|ts|mpd|webm)(\?|$)/i.test(u.pathname) ||
+                             /\/(media|hls|live|stream|api\/ws|api\/stream)/i.test(u.pathname);
+
+      // Deteksi parameter sesi/cookie/token pada query string
+      const hasSessionParam = /(cookie|session|token|auth|sig|signature|expires|key|hash|clearance|sid)/i.test(u.search);
+
+      // Cek apakah origin ini pernah memicu 401/403 sebelumnya
+      const learnedCreds = autoCredentialOrigins.has(info.httpOrigin);
+
+      if (isCrossOrigin && (isDirectStream || info.isWebSocket)) {
+        info.needsWarmup = true;
+        // Jika link punya parameter src= (seperti go2rtc), pancing halaman stream-nya jika ada, atau root origin
+        if (u.searchParams.has('src')) {
+          info.warmupTarget = `${info.httpOrigin}/stream.html?src=${encodeURIComponent(u.searchParams.get('src'))}`;
+        } else {
+          info.warmupTarget = `${info.httpOrigin}/`;
+        }
+      }
+
+      if (hasSessionParam || learnedCreds) {
+        info.useCredentials = true;
+        autoCredentialOrigins.add(info.httpOrigin);
+      }
+    } catch (e) {}
+
+    return info;
   }
 
-  function warmupCookieForUrl(url) {
-    try {
-      const u = new URL(url);
-      if (!requiresSessionCookie(url)) return false;
-      const origin = u.origin;
-      if (warmedOrigins.has(origin)) return false;
+  function smartWarmupSession(rawUrl, forceRefresh = false) {
+    const info = analyzeStreamSessionNeeds(rawUrl);
+    if (!info.needsWarmup || !info.httpOrigin) return false;
 
-      warmedOrigins.add(origin);
-      const pool = document.getElementById('cookieWarmupPool');
-      if (pool) {
-        const iframe = document.createElement('iframe');
-        iframe.src = origin + '/';
-        iframe.referrerPolicy = 'origin';
-        pool.appendChild(iframe);
-      }
-      return true;
-    } catch (e) {
+    const lastWarm = warmedOrigins.get(info.httpOrigin) || 0;
+    const now = Date.now();
+    // Pancing ulang jika belum pernah dipancing atau sudah lewat 10 menit atau dipaksa (401/403)
+    if (!forceRefresh && (now - lastWarm < 10 * 60 * 1000)) {
       return false;
+    }
+
+    warmedOrigins.set(info.httpOrigin, now);
+    const pool = document.getElementById('cookieWarmupPool');
+    if (pool) {
+      // Hapus iframe lama untuk origin yang sama agar bersih
+      const existing = pool.querySelector(`iframe[data-origin="${info.httpOrigin}"]`);
+      if (existing) existing.remove();
+
+      const iframe = document.createElement('iframe');
+      iframe.dataset.origin = info.httpOrigin;
+      iframe.src = info.warmupTarget || (info.httpOrigin + '/');
+      iframe.referrerPolicy = 'origin';
+      pool.appendChild(iframe);
+    }
+    return true;
+  }
+
+  // Konversi otomatis URL halaman pembungkus go2rtc (stream.html?src=...) ke WebSocket MSE (wss://.../api/ws?src=...)
+  function normalizeGo2RtcWsUrl(rawUrl) {
+    try {
+      const u = new URL(rawUrl);
+      if (u.protocol === 'ws:' || u.protocol === 'wss:') return rawUrl;
+      const wsProto = (u.protocol === 'https:') ? 'wss:' : 'ws:';
+      if (/\/stream\.html$/i.test(u.pathname)) {
+        const basePath = u.pathname.replace(/\/stream\.html$/i, '/api/ws');
+        return `${wsProto}//${u.host}${basePath}${u.search}`;
+      }
+      if (/\/api\/stream\.(mp4|m3u8)$/i.test(u.pathname)) {
+        const basePath = u.pathname.replace(/\/api\/stream\.(mp4|m3u8)$/i, '/api/ws');
+        return `${wsProto}//${u.host}${basePath}${u.search}`;
+      }
+      return `${wsProto}//${u.host}${u.pathname}${u.search}`;
+    } catch (e) {
+      return rawUrl;
     }
   }
 
@@ -1542,6 +1618,11 @@
 
     if (requestedMode && requestedMode !== 'auto') return requestedMode;
 
+    // Deteksi otomatis WebSocket & endpoint go2rtc
+    if (/^wss?:\/\//i.test(lower)) return 'go2rtc';
+    if (/\/api\/ws(\?|$)/i.test(lower)) return 'go2rtc';
+    if (/\/stream\.html\?src=/i.test(lower)) return 'go2rtc';
+
     if (/\.(flv|ts)(\?|$)/i.test(lower)) return 'flv';
     if (/\.mpd(\?|$)/i.test(lower)) return 'dash';
     if (/\.(mp4|webm|ogg|mov)(\?|$)/i.test(lower)) return 'native';
@@ -1629,6 +1710,20 @@
     if (inst) {
       try {
         if (inst.type === 'hls' && inst.player) inst.player.destroy();
+        else if (inst.type === 'go2rtc') {
+          if (inst.ws) {
+            inst.ws.onopen = null;
+            inst.ws.onmessage = null;
+            inst.ws.onerror = null;
+            inst.ws.onclose = null;
+            if (inst.ws.readyState === WebSocket.OPEN || inst.ws.readyState === WebSocket.CONNECTING) {
+              inst.ws.close();
+            }
+          }
+          if (inst.ms && inst.ms.readyState === 'open') {
+            try { inst.ms.endOfStream(); } catch (e) {}
+          }
+        }
         else if (inst.type === 'flv' && inst.player) {
           inst.player.pause();
           inst.player.unload();
@@ -1732,12 +1827,12 @@
       grid.appendChild(box);
 
       const url = (cam.url || '').trim();
-      const justWarmed = warmupCookieForUrl(url);
+      const justWarmed = smartWarmupSession(url, false);
       const baseDelay = idx * 180;
-      const extraCookieDelay = (requiresSessionCookie(url) && justWarmed) ? 2500 : 0;
+      const extraSessionDelay = justWarmed ? 1400 : 0;
 
-      if (extraCookieDelay > 0) {
-        setStatus(box, 'Mengambil sesi cookie otomatis...');
+      if (extraSessionDelay > 0) {
+        setStatus(box, 'Menyiapkan sesi koneksi...');
         const dot = document.getElementById(`dot-${idx}`);
         if (dot) dot.className = 'dot wait';
       }
@@ -1745,7 +1840,7 @@
       staggerTimers[idx] = setTimeout(() => {
         staggerTimers[idx] = null;
         loadStream(idx, cam);
-      }, baseDelay + extraCookieDelay);
+      }, baseDelay + extraSessionDelay);
     }
   }
 
@@ -2006,8 +2101,8 @@
 
   function getHlsConfig(streamUrl = '') {
     const mode = appState.smoothMode || 'realtime';
-    const useCreds = requiresSessionCookie(streamUrl);
-    const xhrSetupFn = useCreds ? function(xhr) { xhr.withCredentials = true; } : undefined;
+    const sessionInfo = analyzeStreamSessionNeeds(streamUrl);
+    const xhrSetupFn = sessionInfo.useCredentials ? function(xhr) { xhr.withCredentials = true; } : undefined;
 
     if (mode === 'realtime') {
       return {
@@ -2111,6 +2206,131 @@
     setupWatchdog(idx, video);
   }
 
+  // =========================================================================
+  // PEMUTAR WEBSOCKET MSE GO2RTC NATIVE (ws:// & wss://)
+  // =========================================================================
+  function startGo2RtcWsPlayer(idx, cam, video, box, dot) {
+    const MediaSourceClass = window.ManagedMediaSource || window.MediaSource;
+    if (!MediaSourceClass) {
+      dot.className = 'dot err';
+      setStatus(box, 'Browser tidak mendukung MediaSource untuk go2rtc WS');
+      return;
+    }
+
+    const wsUrl = normalizeGo2RtcWsUrl(cam.url.trim());
+    const ms = new MediaSourceClass();
+    let ws = null;
+    let sb = null;
+    const queue = [];
+    let streamStarted = false;
+
+    const flushQueue = () => {
+      if (!sb || sb.updating || queue.length === 0 || ms.readyState !== 'open') return;
+      try {
+        sb.appendBuffer(queue.shift());
+      } catch (e) {
+        if (e.name === 'QuotaExceededError' && sb.buffered.length > 0) {
+          try {
+            const start = sb.buffered.start(0);
+            const end = sb.buffered.end(0);
+            if (end - start > 2) sb.remove(start, end - 1.5);
+          } catch (err) {}
+        }
+      }
+    };
+
+    const getSupportedCodecs = () => {
+      const candidates = [
+        'avc1.640029', // H.264 High
+        'avc1.64001F', // H.264 High 3.1
+        'avc1.4D401F', // H.264 Main
+        'avc1.42E01E', // H.264 Baseline
+        'hvc1.1.6.L153.B0', // H.265/HEVC
+        'mp4a.40.2',   // AAC-LC
+        'opus'         // Opus
+      ];
+      return candidates.filter(c => {
+        try {
+          return MediaSourceClass.isTypeSupported(`video/mp4; codecs="${c}"`) ||
+                 MediaSourceClass.isTypeSupported(`audio/mp4; codecs="${c}"`);
+        } catch (e) {
+          return false;
+        }
+      }).join(',');
+    };
+
+    ms.addEventListener('sourceopen', () => {
+      try {
+        ws = new WebSocket(wsUrl);
+        ws.binaryType = 'arraybuffer';
+        playerInstances[idx] = { type: 'go2rtc', ws, ms };
+
+        ws.onopen = () => {
+          const codecs = getSupportedCodecs();
+          ws.send(JSON.stringify({ type: 'mse', value: codecs }));
+        };
+
+        ws.onmessage = (ev) => {
+          if (typeof ev.data === 'string') {
+            try {
+              const msg = JSON.parse(ev.data);
+              if (msg.type === 'mse' && msg.value) {
+                if (!sb && ms.readyState === 'open') {
+                  sb = ms.addSourceBuffer(msg.value);
+                  sb.mode = 'segments';
+                  sb.addEventListener('updateend', () => {
+                    flushQueue();
+                    if (!streamStarted && video.buffered.length > 0) {
+                      streamStarted = true;
+                      video.play().catch(() => {});
+                    }
+                    // Jaga agar tetap di ujung live (anti delay)
+                    if (video.buffered.length > 0) {
+                      const end = video.buffered.end(video.buffered.length - 1);
+                      const start = video.buffered.start(0);
+                      if (end - video.currentTime > 2.5) {
+                        video.currentTime = Math.max(0, end - 0.3);
+                      }
+                      if (!sb.updating && end - start > 15) {
+                        try { sb.remove(start, end - 8); } catch (e) {}
+                      }
+                    }
+                  });
+                }
+              } else if (msg.type === 'error') {
+                cleanupSlot(idx);
+                scheduleReconnect(idx, `go2rtc: ${msg.value || 'Stream Error'}`);
+              }
+            } catch (e) {}
+          } else if (ev.data instanceof ArrayBuffer) {
+            if (queue.length > 40) queue.shift(); // Buang frame lama jika menumpuk
+            queue.push(new Uint8Array(ev.data));
+            flushQueue();
+          }
+        };
+
+        ws.onerror = () => {
+          cleanupSlot(idx);
+          scheduleReconnect(idx, 'Gagal Koneksi WebSocket');
+        };
+
+        ws.onclose = () => {
+          if (playerInstances[idx] && playerInstances[idx].ws === ws) {
+            cleanupSlot(idx);
+            scheduleReconnect(idx, 'WebSocket Terputus');
+          }
+        };
+      } catch (err) {
+        cleanupSlot(idx);
+        scheduleReconnect(idx, 'WS MSE Error');
+      }
+    });
+
+    video.src = URL.createObjectURL(ms);
+    playerInstances[idx] = { type: 'go2rtc', ws: null, ms };
+    setupWatchdog(idx, video);
+  }
+
   function loadStream(idx, cam) {
     const box = document.getElementById(`box-${idx}`);
     const dot = document.getElementById(`dot-${idx}`);
@@ -2139,7 +2359,8 @@
       return;
     }
 
-    warmupCookieForUrl(url);
+    const sessionInfo = analyzeStreamSessionNeeds(url);
+    smartWarmupSession(url, false);
 
     if (hasCustomAudio) {
       setupSeparateAudio(idx, audioUrl, box);
@@ -2231,13 +2452,19 @@
 
     bindVideoMetadataAndFirstFrame(idx, cam, video, box, dot);
 
+    if (effectiveMode === 'go2rtc') {
+      startGo2RtcWsPlayer(idx, cam, video, box, dot);
+      return;
+    }
+
     if (effectiveMode === 'flv') {
       if (typeof mpegts !== 'undefined' && mpegts.getFeatureList().mseLivePlayback) {
         const isTs = /\.ts(\?|$)/i.test(url);
         const player = mpegts.createPlayer({
           type: isTs ? 'mpegts' : 'flv',
           isLive: true,
-          url: url
+          url: url,
+          withCredentials: sessionInfo.useCredentials
         }, {
           enableWorker: true,
           enableStashBuffer: false,
@@ -2268,7 +2495,8 @@
         player.updateSettings({
           streaming: {
             delay: { liveDelay: 1.5 },
-            liveCatchup: { enabled: true, maxDrift: 2, playbackRate: { min: -0.05, max: 0.15 } }
+            liveCatchup: { enabled: true, maxDrift: 2, playbackRate: { min: -0.05, max: 0.15 } },
+            xhrWithCredentials: { default: sessionInfo.useCredentials }
           }
         });
         player.initialize(video, url, true);
@@ -2302,7 +2530,19 @@
       });
       hls.on(Hls.Events.ERROR, (event, data) => {
         if (data.fatal) {
-          if (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR && (!data.response || data.response.code === 0) && (!cam.mode || cam.mode === 'auto')) {
+          const respCode = data.response ? data.response.code : 0;
+
+          // Smart Learning: Jika server membalas 401/403, otomatis pancing sesi cookie & aktifkan withCredentials lalu coba ulang
+          if ((respCode === 401 || respCode === 403) && sessionInfo.httpOrigin && !autoCredentialOrigins.has(sessionInfo.httpOrigin)) {
+            autoCredentialOrigins.add(sessionInfo.httpOrigin);
+            smartWarmupSession(url, true);
+            cleanupSlot(idx);
+            setStatus(box, 'Memperbarui sesi & kredensial...');
+            setTimeout(() => loadStream(idx, cam), 1800);
+            return;
+          }
+
+          if (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR && respCode === 0 && (!cam.mode || cam.mode === 'auto')) {
             cleanupSlot(idx);
             startNativeVideo(idx, cam, box, dot);
             return;
@@ -2331,6 +2571,7 @@
 
   function reloadCam(idx) {
     const prof = getActiveProfile();
+    smartWarmupSession(prof.cams[idx].url, true);
     loadStream(idx, prof.cams[idx]);
     showToast(`Memuat ulang ${prof.cams[idx].name}`);
   }
@@ -2702,7 +2943,7 @@
       urlInp.type = 'text';
       urlInp.className = 'url-input';
       urlInp.id = `url-${idx}`;
-      urlInp.placeholder = 'URL Video (.m3u8, .flv, .ts, .mpd, .mp4, MJPEG, YouTube, RTSP)';
+      urlInp.placeholder = 'URL Video (.m3u8, wss:// go2rtc, .flv, .ts, .mpd, .mp4, MJPEG, YouTube)';
       urlInp.value = cam.url;
 
       const audioExtraWrap = document.createElement('div');
