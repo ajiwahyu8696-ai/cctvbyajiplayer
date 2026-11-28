@@ -3,15 +3,8 @@ export default {
     const reqUrl = new URL(request.url);
     const originHeader = request.headers.get("Origin") || "";
 
-    const allowedOrigins = [
-      "https://ajiwahyu8696-ai.github.io",
-      "http://localhost",
-      "http://127.0.0.1"
-    ];
-    const isAllowed = !originHeader || allowedOrigins.some(o => originHeader.startsWith(o));
-
     const corsHeaders = {
-      "Access-Control-Allow-Origin": isAllowed ? (originHeader || "*") : "https://ajiwahyu8696-ai.github.io",
+      "Access-Control-Allow-Origin": originHeader || "*",
       "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
       "Access-Control-Allow-Headers": "*",
       "Access-Control-Expose-Headers": "*"
@@ -23,84 +16,80 @@ export default {
 
     const targetUrl = reqUrl.searchParams.get("url");
     if (!targetUrl) {
-      return new Response(
-        "CCTV Proxy Aktif. Gunakan format: ?url=LINK_STREAM&ref=LINK_REFERER",
-        { status: 400, headers: corsHeaders }
-      );
+      return new Response("CCTV Proxy Aktif (HTTP + WebSocket)", { status: 200, headers: corsHeaders });
     }
 
     let parsedTarget;
     try {
       parsedTarget = new URL(targetUrl);
     } catch (e) {
-      return new Response("URL target tidak valid", { status: 400, headers: corsHeaders });
+      return new Response("URL tidak valid", { status: 400, headers: corsHeaders });
     }
 
     const customRef = reqUrl.searchParams.get("ref");
-    const spoofedReferer = customRef || `${parsedTarget.protocol}//${parsedTarget.host}/`;
-    const spoofedOrigin = customRef ? new URL(customRef).origin : `${parsedTarget.protocol}//${parsedTarget.host}`;
+    const isWsProto = parsedTarget.protocol === "ws:" || parsedTarget.protocol === "wss:";
+    const httpBaseProto = isWsProto
+      ? (parsedTarget.protocol === "wss:" ? "https:" : "http:")
+      : parsedTarget.protocol;
 
-    const fetchHeaders = new Headers({
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-      "Accept": "*/*",
-      "Referer": spoofedReferer,
-      "Origin": spoofedOrigin
-    });
+    const spoofedOrigin = customRef ? new URL(customRef).origin : `${httpBaseProto}//${parsedTarget.host}`;
+    const spoofedReferer = customRef || `${spoofedOrigin}/`;
 
-    try {
-      const upstreamRes = await fetch(targetUrl, {
-        method: "GET",
-        headers: fetchHeaders,
-        redirect: "follow"
-      });
-
-      const contentType = upstreamRes.headers.get("content-type") || "";
-      const newHeaders = new Headers(upstreamRes.headers);
-
-      newHeaders.delete("X-Frame-Options");
-      newHeaders.delete("Content-Security-Policy");
-      newHeaders.delete("Content-Length");
-
-      Object.entries(corsHeaders).forEach(([k, v]) => newHeaders.set(k, v));
-
-      if (parsedTarget.pathname.toLowerCase().endsWith(".m3u8") || contentType.toLowerCase().includes("mpegurl")) {
-        const text = await upstreamRes.text();
-        const finalUrl = upstreamRes.url || targetUrl;
-        const baseUrl = finalUrl.substring(0, finalUrl.lastIndexOf("/") + 1);
-        const refQuery = customRef ? `&ref=${encodeURIComponent(customRef)}` : "";
-
-        const rewrittenLines = text.split(/\r?\n/).map(line => {
-          const trimmed = line.trim();
-          if (!trimmed) return line;
-
-          if (trimmed.startsWith("#")) {
-            return line.replace(/URI="([^"]+)"/gi, (_, uri) => {
-              const absUri = uri.startsWith("http") ? uri : new URL(uri, baseUrl).href;
-              return `URI="${reqUrl.origin}/?url=${encodeURIComponent(absUri)}${refQuery}"`;
-            });
-          }
-
-          const absSegUrl = trimmed.startsWith("http") ? trimmed : new URL(trimmed, baseUrl).href;
-          return `${reqUrl.origin}/?url=${encodeURIComponent(absSegUrl)}${refQuery}`;
-        });
-
-        newHeaders.set("Content-Type", "application/vnd.apple.mpegurl");
-        return new Response(rewrittenLines.join("\n"), {
-          status: upstreamRes.status,
-          headers: newHeaders
-        });
-      }
-
-      return new Response(upstreamRes.body, {
-        status: upstreamRes.status,
-        headers: newHeaders
-      });
-
-    } catch (err) {
-      return new Response("Gagal menghubungi server CCTV: " + err.message, {
-        status: 502,
-        headers: corsHeaders
+    // 1. Teruskan koneksi WebSocket (go2rtc /api/ws)
+    if (request.headers.get("Upgrade")?.toLowerCase() === "websocket" || isWsProto) {
+      const upstreamWsHttp = `${httpBaseProto}//${parsedTarget.host}${parsedTarget.pathname}${parsedTarget.search}`;
+      return fetch(upstreamWsHttp, {
+        headers: {
+          "Upgrade": "websocket",
+          "Connection": "Upgrade",
+          "Origin": spoofedOrigin,
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36"
+        }
       });
     }
+
+    // 2. Teruskan HTTP/HTTPS biasa (.m3u8, .ts, .mp4, MJPEG)
+    const upstreamRes = await fetch(targetUrl, {
+      method: "GET",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
+        "Accept": "*/*",
+        "Referer": spoofedReferer,
+        "Origin": spoofedOrigin
+      },
+      redirect: "follow"
+    });
+
+    const contentType = (upstreamRes.headers.get("content-type") || "").toLowerCase();
+    const newHeaders = new Headers(upstreamRes.headers);
+    newHeaders.delete("X-Frame-Options");
+    newHeaders.delete("Content-Security-Policy");
+    newHeaders.delete("Content-Length");
+    Object.entries(corsHeaders).forEach(([k, v]) => newHeaders.set(k, v));
+
+    if (parsedTarget.pathname.toLowerCase().endsWith(".m3u8") || contentType.includes("mpegurl")) {
+      const text = await upstreamRes.text();
+      const finalUrl = upstreamRes.url || targetUrl;
+      const baseUrl = finalUrl.substring(0, finalUrl.lastIndexOf("/") + 1);
+      const refQuery = customRef ? `&ref=${encodeURIComponent(customRef)}` : "";
+
+      const rewritten = text.split(/\r?\n/).map(line => {
+        const trimmed = line.trim();
+        if (!trimmed) return line;
+        if (trimmed.startsWith("#")) {
+          return line.replace(/URI="([^"]+)"/gi, (_, uri) => {
+            const absUri = uri.startsWith("http") ? uri : new URL(uri, baseUrl).href;
+            return `URI="${reqUrl.origin}/?url=${encodeURIComponent(absUri)}${refQuery}"`;
+          });
+        }
+        const absSegUrl = trimmed.startsWith("http") ? trimmed : new URL(trimmed, baseUrl).href;
+        return `${reqUrl.origin}/?url=${encodeURIComponent(absSegUrl)}${refQuery}`;
+      }).join("\n");
+
+      newHeaders.set("Content-Type", "application/vnd.apple.mpegurl");
+      return new Response(rewritten, { status: upstreamRes.status, headers: newHeaders });
+    }
+
+    return new Response(upstreamRes.body, { status: upstreamRes.status, headers: newHeaders });
   }
 };
