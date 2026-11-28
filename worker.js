@@ -16,7 +16,7 @@ export default {
 
     const targetUrl = reqUrl.searchParams.get("url");
     if (!targetUrl) {
-      return new Response("CCTV Proxy Aktif (HTTP + WebSocket)", { status: 200, headers: corsHeaders });
+      return new Response("CCTV Proxy Aktif (HTML Iframe Unblocker + HLS)", { status: 200, headers: corsHeaders });
     }
 
     let parsedTarget;
@@ -27,28 +27,9 @@ export default {
     }
 
     const customRef = reqUrl.searchParams.get("ref");
-    const isWsProto = parsedTarget.protocol === "ws:" || parsedTarget.protocol === "wss:";
-    const httpBaseProto = isWsProto
-      ? (parsedTarget.protocol === "wss:" ? "https:" : "http:")
-      : parsedTarget.protocol;
-
-    const spoofedOrigin = customRef ? new URL(customRef).origin : `${httpBaseProto}//${parsedTarget.host}`;
+    const spoofedOrigin = customRef ? new URL(customRef).origin : `${parsedTarget.protocol}//${parsedTarget.host}`;
     const spoofedReferer = customRef || `${spoofedOrigin}/`;
 
-    // 1. Teruskan koneksi WebSocket (go2rtc /api/ws)
-    if (request.headers.get("Upgrade")?.toLowerCase() === "websocket" || isWsProto) {
-      const upstreamWsHttp = `${httpBaseProto}//${parsedTarget.host}${parsedTarget.pathname}${parsedTarget.search}`;
-      return fetch(upstreamWsHttp, {
-        headers: {
-          "Upgrade": "websocket",
-          "Connection": "Upgrade",
-          "Origin": spoofedOrigin,
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36"
-        }
-      });
-    }
-
-    // 2. Teruskan HTTP/HTTPS biasa (.m3u8, .ts, .mp4, MJPEG)
     const upstreamRes = await fetch(targetUrl, {
       method: "GET",
       headers: {
@@ -62,11 +43,32 @@ export default {
 
     const contentType = (upstreamRes.headers.get("content-type") || "").toLowerCase();
     const newHeaders = new Headers(upstreamRes.headers);
+
+    // Hapus semua blokir Iframe & CSP dari server target
     newHeaders.delete("X-Frame-Options");
     newHeaders.delete("Content-Security-Policy");
+    newHeaders.delete("Content-Security-Policy-Report-Only");
     newHeaders.delete("Content-Length");
     Object.entries(corsHeaders).forEach(([k, v]) => newHeaders.set(k, v));
 
+    // 1. Jika halaman web/HTML (seperti stream.html Kemenhub):
+    // Suntikkan <base> agar script & WebSocket tetap mengarah langsung ke server aslinya
+    if (contentType.includes("text/html")) {
+      let html = await upstreamRes.text();
+      const baseOrigin = `${parsedTarget.protocol}//${parsedTarget.host}/`;
+      const baseTag = `<base href="${baseOrigin}">`;
+
+      if (/<head[^>]*>/i.test(html)) {
+        html = html.replace(/<head[^>]*>/i, match => `${match}\n${baseTag}`);
+      } else {
+        html = `${baseTag}\n${html}`;
+      }
+
+      newHeaders.set("Content-Type", "text/html; charset=utf-8");
+      return new Response(html, { status: upstreamRes.status, headers: newHeaders });
+    }
+
+    // 2. Jika playlist HLS (.m3u8)
     if (parsedTarget.pathname.toLowerCase().endsWith(".m3u8") || contentType.includes("mpegurl")) {
       const text = await upstreamRes.text();
       const finalUrl = upstreamRes.url || targetUrl;
