@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>CCTV Monitor Multi-Grid Universal Pro (True Real-Time + go2rtc WS/WebRTC)</title>
+<title>CCTV Monitor Multi-Grid Universal Pro (True Real-Time + go2rtc WS)</title>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
 <script src="https://cdn.jsdelivr.net/npm/mpegts.js@latest/dist/mpegts.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dashjs@latest/dist/dash.all.min.js"></script>
@@ -889,7 +889,7 @@
               <select id="m3uModeDefault">
                 <option value="auto">Player: Auto (Smart)</option>
                 <option value="hls">Player: HLS.js (Real-Time)</option>
-                <option value="go2rtc">Player: go2rtc (WS/WebRTC/MSE)</option>
+                <option value="go2rtc">Player: go2rtc (WS/MSE)</option>
                 <option value="native">Player: Native</option>
                 <option value="flv">Player: FLV / TS</option>
               </select>
@@ -916,7 +916,7 @@
   const PLAYER_MODES = [
     { value: 'auto', label: 'Auto (Smart)' },
     { value: 'hls', label: 'HLS.js (Real-Time)' },
-    { value: 'go2rtc', label: 'go2rtc (WS + WebRTC + Fallback)' },
+    { value: 'go2rtc', label: 'go2rtc (WS + Auto Fallback)' },
     { value: 'native', label: 'Native (HP/MP4)' },
     { value: 'flv', label: 'FLV / TS (NVR)' },
     { value: 'dash', label: 'DASH (.mpd)' },
@@ -983,7 +983,7 @@
 
       const isCrossOrigin = (info.httpOrigin !== window.location.origin);
       const isDirectStream = /\.(m3u8|mp4|flv|ts|mpd|webm)(\?|$)/i.test(u.pathname) ||
-                             /\/(media|hls|live|stream|api\/ws|api\/webrtc|api\/stream)/i.test(u.pathname);
+                             /\/(media|hls|live|stream|api\/ws|api\/stream)/i.test(u.pathname);
 
       const hasSessionParam = /(cookie|session|token|auth|sig|signature|expires|key|hash|clearance|sid)/i.test(u.search);
       const learnedCreds = autoCredentialOrigins.has(info.httpOrigin);
@@ -1031,7 +1031,7 @@
     return true;
   }
 
-  // Ekstrak seluruh variasi URL endpoint go2rtc (WS, WebRTC, HLS, MP4, Web Iframe)
+  // Ekstrak seluruh variasi URL endpoint go2rtc (WS, HLS, MP4, Web Iframe)
   function parseGo2RtcEndpoints(rawUrl) {
     try {
       const u = new URL(rawUrl);
@@ -1042,19 +1042,17 @@
       let basePath = u.pathname
         .replace(/\/stream\.html$/i, '')
         .replace(/\/api\/ws$/i, '')
-        .replace(/\/api\/webrtc$/i, '')
         .replace(/\/api\/stream\.(mp4|m3u8)$/i, '');
       if (basePath.endsWith('/')) basePath = basePath.slice(0, -1);
 
       const wsUrl = isWs ? rawUrl : `${wsProto}//${u.host}${basePath}/api/ws${u.search}`;
-      const webrtcUrl = `${httpProto}//${u.host}${basePath}/api/webrtc${u.search}`;
       const hlsUrl = `${httpProto}//${u.host}${basePath}/api/stream.m3u8${u.search}`;
       const mp4Url = `${httpProto}//${u.host}${basePath}/api/stream.mp4${u.search}`;
       const htmlUrl = `${httpProto}//${u.host}${basePath}/stream.html${u.search}`;
 
-      return { wsUrl, webrtcUrl, hlsUrl, mp4Url, htmlUrl };
+      return { wsUrl, hlsUrl, mp4Url, htmlUrl };
     } catch (e) {
-      return { wsUrl: rawUrl, webrtcUrl: rawUrl, hlsUrl: rawUrl, mp4Url: rawUrl, htmlUrl: rawUrl };
+      return { wsUrl: rawUrl, hlsUrl: rawUrl, mp4Url: rawUrl, htmlUrl: rawUrl };
     }
   }
 
@@ -1504,7 +1502,7 @@
   }
 
   function jumpVideoToLiveEdge(video, inst) {
-    if (!video || video.srcObject) return;
+    if (!video) return;
     if (inst && inst.type === 'hls' && inst.player && inst.player.liveSyncPosition) {
       if (inst.player.liveSyncPosition - video.currentTime > 2.2) {
         video.currentTime = inst.player.liveSyncPosition;
@@ -1619,7 +1617,7 @@
     if (requestedMode && requestedMode !== 'auto') return requestedMode;
 
     if (/^wss?:\/\//i.test(lower)) return 'go2rtc';
-    if (/\/api\/(ws|webrtc)(\?|$)/i.test(lower)) return 'go2rtc';
+    if (/\/api\/ws(\?|$)/i.test(lower)) return 'go2rtc';
     if (/\/stream\.html\?src=/i.test(lower)) return 'go2rtc';
 
     if (/\.(flv|ts)(\?|$)/i.test(lower)) return 'flv';
@@ -1709,11 +1707,6 @@
     if (inst) {
       try {
         if (inst.type === 'hls' && inst.player) inst.player.destroy();
-        else if (inst.type === 'webrtc' && inst.pc) {
-          inst.pc.ontrack = null;
-          inst.pc.onconnectionstatechange = null;
-          inst.pc.close();
-        }
         else if (inst.type === 'go2rtc') {
           if (inst.ws) {
             inst.ws.onopen = null;
@@ -1753,7 +1746,6 @@
           oldMedia.oncanplay = null;
           oldMedia.onwaiting = null;
           oldMedia.pause();
-          oldMedia.srcObject = null;
           oldMedia.removeAttribute('src');
           oldMedia.load();
         }
@@ -2042,7 +2034,6 @@
     watchdogTimers[idx] = setInterval(() => {
       if (maximizedIdx !== null && maximizedIdx !== idx && appState.pauseBgOnMax) return;
       if (document.hidden) return;
-      if (video.srcObject) return;
 
       if (video.readyState < 2 && video.buffered && video.buffered.length > 0) {
         blackScreenKickCount++;
@@ -2213,13 +2204,12 @@
   }
 
   // =========================================================================
-  // PEMUTAR WEBSOCKET MSE + WEBRTC GO2RTC + SMART FALLBACK
-  // Urutan: 0: WS-MSE -> 1: WebRTC -> 2: HLS -> 3: MP4 -> 4: External/Blokir
+  // PEMUTAR WEBSOCKET MSE GO2RTC + SMART FALLBACK (WS -> HLS -> MP4 -> IFRAME)
   // =========================================================================
   function startGo2RtcWsPlayer(idx, cam, video, box, dot) {
     const endpoints = parseGo2RtcEndpoints(cam.url.trim());
     const modeBadge = document.getElementById(`mode-badge-${idx}`);
-    let step = 0; // 0: WS-MSE, 1: WebRTC, 2: HLS, 3: MP4, 4: Fallback Ext
+    let step = 0; // 0: WS-MSE, 1: HLS, 2: MP4, 3: IFRAME
     let stepTimer = null;
 
     const clearStepTimer = () => {
@@ -2229,77 +2219,15 @@
       }
     };
 
-    const runNextFallback = async () => {
+    const runNextFallback = () => {
       clearStepTimer();
       step++;
       cleanupSlot(idx);
 
-      // Tahap 2: Jalur WebRTC (/api/webrtc) untuk menembus pembatasan WS/CORS origin
-      if (step === 1 && typeof RTCPeerConnection !== 'undefined') {
-        if (modeBadge) { modeBadge.textContent = 'GO2RTC-RTC'; modeBadge.style.display = 'inline-block'; }
-        setStatus(box, 'WS diblokir, mencoba jalur WebRTC go2rtc...');
-        dot.className = 'dot wait';
-
-        const vRtc = document.createElement('video');
-        vRtc.muted = Boolean((cam.audioUrl || '').trim()) ? true : (unmutedIdx !== idx);
-        vRtc.autoplay = true;
-        vRtc.playsInline = true;
-        box.appendChild(vRtc);
-        applyMediaTransform(idx);
-        bindVideoMetadataAndFirstFrame(idx, cam, vRtc, box, dot);
-
-        const pc = new RTCPeerConnection({
-          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
-        });
-        playerInstances[idx] = { type: 'webrtc', pc };
-
-        let rtcConnected = false;
-        stepTimer = setTimeout(() => {
-          if (!rtcConnected) runNextFallback();
-        }, 4000);
-
-        pc.addTransceiver('video', { direction: 'recvonly' });
-        pc.addTransceiver('audio', { direction: 'recvonly' });
-
-        pc.ontrack = (ev) => {
-          if (ev.streams && ev.streams[0]) {
-            rtcConnected = true;
-            clearStepTimer();
-            vRtc.srcObject = ev.streams[0];
-            vRtc.play().catch(() => {});
-          }
-        };
-
-        pc.onconnectionstatechange = () => {
-          if (!rtcConnected && (pc.connectionState === 'failed' || pc.connectionState === 'disconnected')) {
-            runNextFallback();
-          }
-        };
-
-        try {
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-
-          const res = await fetch(endpoints.webrtcUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/sdp' },
-            body: offer.sdp
-          });
-          if (!res.ok) throw new Error('WebRTC HTTP ' + res.status);
-          const answerSdp = await res.text();
-          if (!answerSdp.includes('v=')) throw new Error('SDP tidak valid');
-          await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
-        } catch (err) {
-          if (!rtcConnected) runNextFallback();
-        }
-        return;
-      }
-
-      // Tahap 3: Jalur HLS bawaan go2rtc (/api/stream.m3u8)
-      if (step <= 2 && typeof Hls !== 'undefined' && Hls.isSupported()) {
-        step = 2;
+      if (step === 1 && typeof Hls !== 'undefined' && Hls.isSupported()) {
+        // Tahap 2: Coba HLS bawaan go2rtc (/api/stream.m3u8)
         if (modeBadge) { modeBadge.textContent = 'GO2RTC-HLS'; modeBadge.style.display = 'inline-block'; }
-        setStatus(box, 'Mencoba jalur HLS go2rtc...');
+        setStatus(box, 'WS diblokir, mencoba jalur HLS go2rtc...');
         dot.className = 'dot wait';
 
         const vHls = document.createElement('video');
@@ -2327,9 +2255,9 @@
         return;
       }
 
-      // Tahap 4: Jalur MP4 bawaan go2rtc (/api/stream.mp4)
-      if (step <= 3) {
-        step = 3;
+      if (step <= 2) {
+        // Tahap 3: Coba MP4 bawaan go2rtc (/api/stream.mp4)
+        step = 2;
         if (modeBadge) { modeBadge.textContent = 'GO2RTC-MP4'; modeBadge.style.display = 'inline-block'; }
         setStatus(box, 'Mencoba jalur MP4 go2rtc...');
         dot.className = 'dot wait';
@@ -2351,10 +2279,14 @@
         return;
       }
 
-      // Tahap 5 (Terakhir): Hindari kotak abu-abu :( X-Frame-Options, tampilkan tombol peluncur eksternal
-      if (modeBadge) { modeBadge.textContent = 'BLOKIR / EXT'; modeBadge.style.display = 'inline-block'; }
-      dot.className = 'dot err';
-      setStatus(box, 'Server memblokir akses lintas domain / bukan endpoint go2rtc:', endpoints.htmlUrl, cam.name);
+      // Tahap 4 (Terakhir): Buka halaman stream.html bawaan server go2rtc via Iframe
+      if (modeBadge) { modeBadge.textContent = 'GO2RTC-WEB'; modeBadge.style.display = 'inline-block'; }
+      clearStatus(box);
+      const iframe = document.createElement('iframe');
+      iframe.src = endpoints.htmlUrl;
+      iframe.allow = 'autoplay; encrypted-media';
+      box.appendChild(iframe);
+      dot.className = 'dot live';
     };
 
     // Tahap 1: Coba WebSocket MSE (wss://.../api/ws) dengan batas tunggu 3 detik
