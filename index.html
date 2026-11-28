@@ -729,7 +729,7 @@
       <span>Sync Live</span>
     </button>
     <button class="hud-btn hud-btn-fit" id="btnGlobalFit" onclick="toggleGlobalFitMode()" title="Ubah Tampilan Utuh (Fit) / Penuh Kotak (Fill)">
-      <span>Fit: Penuh</span>
+      <span>Fit: Utuh</span>
     </button>
     <button class="hud-btn" onclick="openExternalHub()" title="Transfer Semua Channel ke VLC / MX Player / IPTV">
       <span>Transfer</span>
@@ -984,8 +984,7 @@
 
       const isCrossOrigin = (info.httpOrigin !== window.location.origin);
       const isDirectStream = /\.(m3u8|mp4|flv|ts|mpd|webm)(\?|$)/i.test(u.pathname) ||
-                             /\/(media|hls|live|stream|api\/ws|api\/stream)/i.test(u.pathname) ||
-                             u.searchParams.has('src');
+                             /\/(media|hls|live|stream|api\/ws|api\/stream)/i.test(u.pathname);
 
       // Deteksi parameter sesi/cookie/token pada query string
       const hasSessionParam = /(cookie|session|token|auth|sig|signature|expires|key|hash|clearance|sid)/i.test(u.search);
@@ -995,9 +994,9 @@
 
       if (isCrossOrigin && (isDirectStream || info.isWebSocket)) {
         info.needsWarmup = true;
+        // Jika link punya parameter src= (seperti go2rtc), pancing halaman stream-nya jika ada, atau root origin
         if (u.searchParams.has('src')) {
-          const basePath = u.pathname.replace(/\/(stream\.html|api\/ws|api\/stream\.(mp4|m3u8|webm))$/i, '');
-          info.warmupTarget = `${info.httpOrigin}${basePath}/stream.html?src=${encodeURIComponent(u.searchParams.get('src'))}`;
+          info.warmupTarget = `${info.httpOrigin}/stream.html?src=${encodeURIComponent(u.searchParams.get('src'))}`;
         } else {
           info.warmupTarget = `${info.httpOrigin}/`;
         }
@@ -1026,6 +1025,7 @@
     warmedOrigins.set(info.httpOrigin, now);
     const pool = document.getElementById('cookieWarmupPool');
     if (pool) {
+      // Hapus iframe lama untuk origin yang sama agar bersih
       const existing = pool.querySelector(`iframe[data-origin="${info.httpOrigin}"]`);
       if (existing) existing.remove();
 
@@ -1033,30 +1033,26 @@
       iframe.dataset.origin = info.httpOrigin;
       iframe.src = info.warmupTarget || (info.httpOrigin + '/');
       iframe.referrerPolicy = 'origin';
-      iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
       pool.appendChild(iframe);
     }
     return true;
   }
 
-  // Konversi otomatis berbagai format URL web go2rtc ke endpoint WebSocket MSE murni
+  // Konversi otomatis URL halaman pembungkus go2rtc (stream.html?src=...) ke WebSocket MSE (wss://.../api/ws?src=...)
   function normalizeGo2RtcWsUrl(rawUrl) {
     try {
       const u = new URL(rawUrl);
       if (u.protocol === 'ws:' || u.protocol === 'wss:') return rawUrl;
-
       const wsProto = (u.protocol === 'https:') ? 'wss:' : 'ws:';
-      let pathname = u.pathname;
-
-      if (/\/stream\.html$/i.test(pathname)) {
-        pathname = pathname.replace(/\/stream\.html$/i, '/api/ws');
-      } else if (/\/api\/stream\.(mp4|m3u8|webm)$/i.test(pathname)) {
-        pathname = pathname.replace(/\/api\/stream\.(mp4|m3u8|webm)$/i, '/api/ws');
-      } else if (u.searchParams.has('src') && !/\/api\/ws$/i.test(pathname)) {
-        pathname = pathname.replace(/\/$/, '') + '/api/ws';
+      if (/\/stream\.html$/i.test(u.pathname)) {
+        const basePath = u.pathname.replace(/\/stream\.html$/i, '/api/ws');
+        return `${wsProto}//${u.host}${basePath}${u.search}`;
       }
-
-      return `${wsProto}//${u.host}${pathname}${u.search}`;
+      if (/\/api\/stream\.(mp4|m3u8)$/i.test(u.pathname)) {
+        const basePath = u.pathname.replace(/\/api\/stream\.(mp4|m3u8)$/i, '/api/ws');
+        return `${wsProto}//${u.host}${basePath}${u.search}`;
+      }
+      return `${wsProto}//${u.host}${u.pathname}${u.search}`;
     } catch (e) {
       return rawUrl;
     }
@@ -1080,7 +1076,6 @@
         const parsed = JSON.parse(saved);
         if (parsed.profiles && parsed.profiles.length > 0) {
           parsed.smoothMode = parsed.smoothMode || 'realtime';
-          if (!parsed.globalFitMode) parsed.globalFitMode = 'cover';
           return parsed;
         }
       } catch (e) {}
@@ -1094,7 +1089,7 @@
       patrolInterval: 10,
       pauseBgOnMax: true,
       smoothMode: 'realtime',
-      globalFitMode: 'cover',
+      globalFitMode: 'contain',
       profiles: [
         { id: 'prof_1', name: 'Utama', gridCount: legacyCount, cams: legacyCams }
       ]
@@ -1623,10 +1618,10 @@
 
     if (requestedMode && requestedMode !== 'auto') return requestedMode;
 
-    // Deteksi otomatis WebSocket & endpoint go2rtc (termasuk URL web yang membawa ?src=)
+    // Deteksi otomatis WebSocket & endpoint go2rtc
     if (/^wss?:\/\//i.test(lower)) return 'go2rtc';
     if (/\/api\/ws(\?|$)/i.test(lower)) return 'go2rtc';
-    if (/[?&]src=[^&]+/i.test(lower)) return 'go2rtc';
+    if (/\/stream\.html\?src=/i.test(lower)) return 'go2rtc';
 
     if (/\.(flv|ts)(\?|$)/i.test(lower)) return 'flv';
     if (/\.mpd(\?|$)/i.test(lower)) return 'dash';
@@ -1778,7 +1773,6 @@
 
     for (let idx = 0; idx < prof.gridCount; idx++) {
       const cam = prof.cams[idx];
-      cam._triedMp4Fallback = false;
       const hasCustomAudio = Boolean((cam.audioUrl || '').trim());
       const box = document.createElement('div');
       box.className = 'cam-box';
@@ -2030,7 +2024,6 @@
       reconnectTimers[idx] = null;
       const prof = getActiveProfile();
       if (prof && prof.cams[idx]) {
-        prof.cams[idx]._triedMp4Fallback = false;
         loadStream(idx, prof.cams[idx]);
       }
     }, 3000);
@@ -2214,7 +2207,7 @@
   }
 
   // =========================================================================
-  // PEMUTAR WEBSOCKET MSE GO2RTC NATIVE (ws:// & wss://) + FALLBACK MP4 AMAN
+  // PEMUTAR WEBSOCKET MSE GO2RTC NATIVE (ws:// & wss://)
   // =========================================================================
   function startGo2RtcWsPlayer(idx, cam, video, box, dot) {
     const MediaSourceClass = window.ManagedMediaSource || window.MediaSource;
@@ -2317,20 +2310,6 @@
         };
 
         ws.onerror = () => {
-          // Fallback aman: coba tarik raw MP4 stream dari go2rtc sebelum menyerah ke reconnect
-          try {
-            const origUrl = new URL(cam.url.trim());
-            if (origUrl.searchParams.has('src') && !cam._triedMp4Fallback) {
-              cam._triedMp4Fallback = true;
-              const basePath = origUrl.pathname.replace(/\/(stream\.html|api\/ws)$/i, '').replace(/\/$/, '');
-              const mp4Url = `${origUrl.origin}${basePath}/api/stream.mp4${origUrl.search}`;
-              cleanupSlot(idx);
-              const fallbackCam = { ...cam, url: mp4Url, mode: 'native' };
-              startNativeVideo(idx, fallbackCam, box, dot);
-              return;
-            }
-          } catch (e) {}
-
           cleanupSlot(idx);
           scheduleReconnect(idx, 'Gagal Koneksi WebSocket');
         };
@@ -2414,12 +2393,7 @@
     if (effectiveMode === 'iframe') {
       const iframe = document.createElement('iframe');
       iframe.src = url;
-      iframe.allow = "autoplay; encrypted-media; fullscreen";
-      iframe.referrerPolicy = "no-referrer";
-      iframe.scrolling = "no";
-      iframe.style.overflow = "hidden";
-      // Mencegah web target membajak halaman utama (top-navigation redirect)
-      iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+      iframe.allow = "autoplay; encrypted-media";
       box.appendChild(iframe);
       dot.className = 'dot live';
       return;
@@ -2597,7 +2571,6 @@
 
   function reloadCam(idx) {
     const prof = getActiveProfile();
-    prof.cams[idx]._triedMp4Fallback = false;
     smartWarmupSession(prof.cams[idx].url, true);
     loadStream(idx, prof.cams[idx]);
     showToast(`Memuat ulang ${prof.cams[idx].name}`);
@@ -2609,7 +2582,6 @@
     const curr = prof.cams[idx].mode || 'auto';
     const next = order[(order.indexOf(curr) + 1) % order.length];
     prof.cams[idx].mode = next;
-    prof.cams[idx]._triedMp4Fallback = false;
     saveAppState();
     loadStream(idx, prof.cams[idx]);
     const labelObj = PLAYER_MODES.find(m => m.value === next);
@@ -2971,7 +2943,7 @@
       urlInp.type = 'text';
       urlInp.className = 'url-input';
       urlInp.id = `url-${idx}`;
-      urlInp.placeholder = 'URL Video (.m3u8, wss:// go2rtc, ?src=..., .flv, .ts, .mpd, .mp4, MJPEG, YouTube)';
+      urlInp.placeholder = 'URL Video (.m3u8, wss:// go2rtc, .flv, .ts, .mpd, .mp4, MJPEG, YouTube)';
       urlInp.value = cam.url;
 
       const audioExtraWrap = document.createElement('div');
@@ -3183,7 +3155,6 @@
         if (data.profiles && Array.isArray(data.profiles)) {
           appState = data;
           if (!appState.smoothMode) appState.smoothMode = 'realtime';
-          if (!appState.globalFitMode) appState.globalFitMode = 'cover';
           editingProfileId = appState.activeProfileId;
         } else if (data.cams && Array.isArray(data.cams)) {
           const newId = 'prof_' + Date.now();
