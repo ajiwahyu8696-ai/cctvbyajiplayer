@@ -44,31 +44,57 @@ export default {
     const contentType = (upstreamRes.headers.get("content-type") || "").toLowerCase();
     const newHeaders = new Headers(upstreamRes.headers);
 
-    // Hapus semua blokir Iframe & CSP dari server target
     newHeaders.delete("X-Frame-Options");
     newHeaders.delete("Content-Security-Policy");
     newHeaders.delete("Content-Security-Policy-Report-Only");
     newHeaders.delete("Content-Length");
     Object.entries(corsHeaders).forEach(([k, v]) => newHeaders.set(k, v));
 
-    // 1. Jika halaman web/HTML (seperti stream.html Kemenhub):
-    // Suntikkan <base> agar script & WebSocket tetap mengarah langsung ke server aslinya
     if (contentType.includes("text/html")) {
       let html = await upstreamRes.text();
       const baseOrigin = `${parsedTarget.protocol}//${parsedTarget.host}/`;
-      const baseTag = `<base href="${baseOrigin}">`;
+      const wsProto = parsedTarget.protocol === "https:" ? "wss:" : "ws:";
+      const targetWsHost = `${wsProto}//${parsedTarget.host}`;
+
+      // Suntikkan <base> + perbaikan parameter URL (?src=...) & WebSocket langsung ke server target
+      const injectScript = `
+<base href="${baseOrigin}">
+<script>
+(function() {
+  const realSearch = ${JSON.stringify(parsedTarget.search)};
+  const targetWsBase = ${JSON.stringify(targetWsHost)};
+  const workerHost = location.host;
+
+  // 1. Kembalikan parameter ?src=... agar dibaca oleh script player asli
+  try {
+    history.replaceState(null, "", location.pathname + realSearch);
+  } catch (e) {}
+
+  // 2. Arahkan koneksi WebSocket langsung ke server Kemenhub (IP HP Indonesia)
+  const OrigWS = window.WebSocket;
+  window.WebSocket = function(wsUrl, protocols) {
+    let fixedUrl = String(wsUrl);
+    if (fixedUrl.includes(workerHost)) {
+      fixedUrl = fixedUrl.replace(/^wss?:\\/\\/[^/]+/i, targetWsBase);
+    } else if (fixedUrl.startsWith("/")) {
+      fixedUrl = targetWsBase + fixedUrl;
+    }
+    return protocols ? new OrigWS(fixedUrl, protocols) : new OrigWS(fixedUrl);
+  };
+  window.WebSocket.prototype = OrigWS.prototype;
+})();
+</script>`;
 
       if (/<head[^>]*>/i.test(html)) {
-        html = html.replace(/<head[^>]*>/i, match => `${match}\n${baseTag}`);
+        html = html.replace(/<head[^>]*>/i, match => `${match}\n${injectScript}`);
       } else {
-        html = `${baseTag}\n${html}`;
+        html = `${injectScript}\n${html}`;
       }
 
       newHeaders.set("Content-Type", "text/html; charset=utf-8");
       return new Response(html, { status: upstreamRes.status, headers: newHeaders });
     }
 
-    // 2. Jika playlist HLS (.m3u8)
     if (parsedTarget.pathname.toLowerCase().endsWith(".m3u8") || contentType.includes("mpegurl")) {
       const text = await upstreamRes.text();
       const finalUrl = upstreamRes.url || targetUrl;
