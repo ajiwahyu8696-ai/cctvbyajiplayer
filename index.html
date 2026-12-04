@@ -2109,18 +2109,19 @@
         enableWorker: true,
         lowLatencyMode: false,
         backBufferLength: 0,
-        maxBufferLength: 5,
-        maxMaxBufferLength: 10,
+        maxBufferLength: 2.5,
+        maxMaxBufferLength: 5,
         liveSyncDurationCount: 2,
         liveMaxLatencyDurationCount: 3,
         liveDurationInfinity: true,
-        startFragPrefetch: true,
+        startFragPrefetch: false,
         highBufferWatchdogPeriod: 1,
         nudgeOffset: 0.1,
         nudgeMaxRetry: 12,
         fragLoadingMaxRetry: 4,
         manifestLoadingMaxRetry: 3,
         levelLoadingMaxRetry: 3,
+        capLevelToPlayerSize: false,
         xhrSetup: xhrSetupFn
       };
     }
@@ -2128,9 +2129,9 @@
       return {
         enableWorker: true,
         lowLatencyMode: false,
-        backBufferLength: 4,
-        maxBufferLength: 8,
-        maxMaxBufferLength: 14,
+        backBufferLength: 2,
+        maxBufferLength: 5,
+        maxMaxBufferLength: 8,
         liveSyncDurationCount: 2,
         liveMaxLatencyDurationCount: 4,
         highBufferWatchdogPeriod: 2,
@@ -2141,9 +2142,9 @@
     return {
       enableWorker: true,
       lowLatencyMode: false,
-      backBufferLength: 8,
-      maxBufferLength: 16,
-      maxMaxBufferLength: 24,
+      backBufferLength: 4,
+      maxBufferLength: 10,
+      maxMaxBufferLength: 16,
       liveSyncDurationCount: 3,
       liveMaxLatencyDurationCount: 6,
       highBufferWatchdogPeriod: 2,
@@ -2723,7 +2724,11 @@
 
     const activeVideo = document.querySelector(`#box-${idx} video`);
     if (activeVideo) {
-      jumpVideoToLiveEdge(activeVideo, playerInstances[idx]);
+      const activeInst = playerInstances[idx];
+      if (activeInst && activeInst.type === 'hls' && activeInst.player) {
+        activeInst.player.startLoad(-1);
+      }
+      jumpVideoToLiveEdge(activeVideo, activeInst);
       if (activeVideo.paused) activeVideo.play().catch(() => {});
     }
 
@@ -2732,6 +2737,10 @@
         if (i !== idx) {
           const v = document.querySelector(`#box-${i} video`);
           if (v && !v.paused) v.pause();
+          const inst = playerInstances[i];
+          if (inst && inst.type === 'hls' && inst.player) {
+            inst.player.stopLoad();
+          }
         }
       }
     }
@@ -2747,9 +2756,13 @@
     maximizedIdx = null;
 
     for (let i = 0; i < prof.gridCount; i++) {
+      const inst = playerInstances[i];
+      if (inst && inst.type === 'hls' && inst.player) {
+        inst.player.startLoad(-1);
+      }
       const v = document.querySelector(`#box-${i} video`);
       if (v) {
-        jumpVideoToLiveEdge(v, playerInstances[i]);
+        jumpVideoToLiveEdge(v, inst);
         if (v.paused) v.play().catch(() => {});
       }
     }
